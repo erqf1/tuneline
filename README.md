@@ -15,7 +15,12 @@ Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid
 - **Klang** – 10-Band-Equalizer mit Voreinstellungen, Lautstärke angleichen, Überblenden (0–12 s) oder lückenlos.
 - **Windows-Medienanzeige** – Cover und Titel in der Lautstärke-Anzeige, Medientasten und Knöpfe in der Taskleiste.
 - **Angaben bearbeiten** – Titel, Interpret, Album, Jahr, Genre und Cover (MP3, M4A, FLAC); der Ton wird nur kopiert.
-- **Musik per Link** – mit [yt-dlp](https://github.com/yt-dlp/yt-dlp), das beim ersten Benutzen geladen wird. Nur herunterladen, was du darfst.
+- **Musik holen** – auf YouTube oder Spotify suchen, Links zu Songs, Alben und Playlists einfügen oder MP3-Direktlinks laden. Dafür nutzt Tuneline [yt-dlp](https://github.com/yt-dlp/yt-dlp), das beim ersten Benutzen geladen wird. Lad nur herunter, was du darfst.
+- **Songtexte** – synchron mitlaufend von [LRCLIB](https://lrclib.net).
+- **Statistik und Rückblick** – Hörzeit, Top-Songs und Top-Interpreten für Woche, Monat und Jahr.
+- **Tempo und Effekte** – 0,75× bis 1,5×, Nightcore, Slowed + Reverb.
+- **Handy-Fernbedienung** – QR-Code scannen und Tuneline im WLAN vom Handy steuern. Die [Handy-App](https://github.com/erqf1/tuneline-mobile) holt sich darüber Songs und Playlists.
+- **Aufräumen** – Duplikate finden, Dateien in den Papierkorb löschen. Den Discord-Status kannst du einschalten, er ist standardmäßig aus.
 - **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Stil Acryl, Akzentfarbe, 12 Sprachen.
 
 Aus Vidline umgestiegen? Beim ersten Start übernimmt Tuneline die Bibliothek, Cover und Playlists des alten Musik-Plugins automatisch.

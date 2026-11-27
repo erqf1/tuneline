@@ -32,13 +32,14 @@ module.exports = `<!doctype html>
   .row:active { background: rgba(255,255,255,.08); }
   .row b { display: block; font-weight: 600; }
   .row span { color: #9aa094; font-size: 13px; }
+  .app { margin-left: auto; padding: 6px 12px; border-radius: 99px; background: rgba(255,255,255,.1); color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; }
   .off { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); text-align: center; padding: 30px; }
 </style>
 </head>
 <body>
 <div class="bg" id="bg"></div>
 <main>
-  <div class="brand"><i></i>Tuneline</div>
+  <div class="brand"><i></i>Tuneline<a class="app" id="app" href="#">In der Tuneline-App öffnen</a></div>
   <div class="cover" id="cover"></div>
   <h1 id="title">–</h1>
   <div class="artist" id="artist"></div>
@@ -58,6 +59,8 @@ module.exports = `<!doctype html>
   var PAUSE = '<svg viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>';
   var $ = function (id) { return document.getElementById(id); };
   var lastCover = null, dragging = false, st = {};
+  // Handy-App: Musik von hier aufs Handy holen
+  $('app').href = 'tuneline://connect?u=' + encodeURIComponent(location.origin + base);
   function fmt(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
   function cmd(c) { return fetch(base + '/cmd', { method: 'POST', body: JSON.stringify(c) }).then(poll); }
   function poll() {

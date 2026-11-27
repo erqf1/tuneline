@@ -190,9 +190,11 @@ class Discord {
 // ---------------------------------------------------------------- Handy-Fernbedienung
 // Kleiner Webserver im eigenen WLAN. Ohne den geheimen Schlüssel im QR-Code kommt niemand rein.
 class Remote {
-  constructor({ coverFile, onCommand }) {
+  constructor({ coverFile, onCommand, library }) {
     this.coverFile = coverFile;
     this.onCommand = onCommand;
+    this.library = library; // () => { songs, playlists } für die Handy-App
+    this.ids = new Map(); // Kennung -> Pfad
     this.server = null;
     this.port = 0;
     this.token = crypto.randomBytes(9).toString('base64url');
@@ -235,16 +237,29 @@ class Remote {
   handle(req, res) {
     const u = new URL(req.url, 'http://x');
     const parts = u.pathname.split('/').filter(Boolean);
+    // Die Handy-App (anderer Ursprung) darf mitlesen; geschützt bleibt alles über das Token im Pfad
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Range', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges' };
     if (parts[0] !== 'r' || parts[1] !== this.token) {
-      res.writeHead(404);
+      res.writeHead(404, cors);
+      return res.end();
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors);
       return res.end();
     }
     const send = (code, type, body) => {
-      res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      res.writeHead(code, { ...cors, 'Content-Type': type, 'Cache-Control': 'no-store' });
       res.end(body);
     };
     const what = parts[2] || '';
     if (!what) return send(200, 'text/html; charset=utf-8', this.page);
+    if (what === 'lib' && this.library) return send(200, 'application/json', JSON.stringify(this.libJson()));
+    if (what === 'file') return this.sendFile(req, res, cors, this.ids.get(u.searchParams.get('id') || ''));
+    if (what === 'cover' && u.searchParams.get('c')) {
+      const f = this.coverFile(path.basename(u.searchParams.get('c')));
+      if (!f || !fs.existsSync(f)) return send(404, 'text/plain', '');
+      return send(200, 'image/jpeg', fs.readFileSync(f));
+    }
     if (what === 'state') return send(200, 'application/json', JSON.stringify(this.state));
     if (what === 'cover') {
       const f = this.coverFile(this.state.cover);
@@ -269,6 +284,50 @@ class Remote {
     }
     return send(404, 'text/plain', '');
   }
+  /** Bibliothek für die Handy-App: Songs mit kurzer Kennung statt Pfad */
+  libJson() {
+    const { songs, playlists } = this.library();
+    this.ids.clear();
+    const idOf = new Map();
+    const out = [];
+    for (const s of songs) {
+      const id = crypto.createHash('sha1').update(s.path).digest('hex').slice(0, 16);
+      this.ids.set(id, s.path);
+      idOf.set(s.path, id);
+      out.push({ id, title: s.title || path.basename(s.path, path.extname(s.path)), artist: s.artist || '', album: s.album || '', albumArtist: s.albumArtist || '', track: s.track || 0, year: s.year || 0, duration: s.duration || 0, cover: s.cover ? path.basename(s.cover) : '', ext: path.extname(s.path).slice(1).toLowerCase(), size: s.size || 0 });
+    }
+    return { songs: out, playlists: (playlists || []).map((p) => ({ name: p.name, ids: (p.paths || []).map((x) => idOf.get(x)).filter(Boolean) })) };
+  }
+  /** Musikdatei mit Range-Unterstützung */
+  sendFile(req, res, cors, file) {
+    let st = null;
+    try {
+      st = file ? fs.statSync(file) : null;
+    } catch {
+      st = null;
+    }
+    if (!st || !st.isFile()) {
+      res.writeHead(404, cors);
+      return res.end();
+    }
+    const type = MIME[path.extname(file).slice(1).toLowerCase()] || 'application/octet-stream';
+    const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    let start = 0;
+    let end = st.size - 1;
+    if (m) {
+      if (m[1]) start = Number(m[1]);
+      if (m[2]) end = Math.min(end, Number(m[2]));
+      if (!m[1] && m[2]) start = Math.max(0, st.size - Number(m[2]));
+      if (start > end || start >= st.size) {
+        res.writeHead(416, { ...cors, 'Content-Range': `bytes */${st.size}` });
+        return res.end();
+      }
+    }
+    res.writeHead(m ? 206 : 200, { ...cors, 'Content-Type': type, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', ...(m ? { 'Content-Range': `bytes ${start}-${end}/${st.size}` } : {}) });
+    fs.createReadStream(file, { start, end }).pipe(res);
+    return undefined;
+  }
 }
+const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', wma: 'audio/x-ms-wma', aiff: 'audio/aiff', aif: 'audio/aiff' };
 
 module.exports = { Lyrics, History, Discord, Remote };

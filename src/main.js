@@ -304,6 +304,7 @@ ipcMain.handle('remote:start', async () => {
     remote = new Remote({
       coverFile: (name) => (name ? path.join(lib.coverDir, path.basename(name)) : null),
       onCommand: (c) => send('remote:command', c),
+      library: () => ({ songs: lib.songs, playlists: lib.playlists }),
     });
   }
   return { url: await remote.start(require('./remote-page')), ips: remote.addresses() };

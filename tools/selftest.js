@@ -345,6 +345,18 @@ module.exports = async function selftest(win, dir, { lib, app }) {
       await sleep(500);
       check('Fernbedienung: Abspielen/Pause', (await js('__tl.P.playing')) !== was);
       check('Ohne Schlüssel kein Zugriff', (await fetch(local.replace(/\/r\/[^/]+/, '/r/falsch'))).status === 404);
+      const lj = await fetch(`${local}/lib`);
+      const lb = await lj.json();
+      check('Handy-App: Bibliothek mit CORS', lj.headers.get('access-control-allow-origin') === '*' && lb.songs.length === lib.songs.length && lb.songs.every((x) => x.id && x.ext) && Array.isArray(lb.playlists));
+      const one = lb.songs.find((x) => x.cover) || lb.songs[0];
+      const full = await fetch(`${local}/file?id=${one.id}`);
+      const fullBuf = Buffer.from(await full.arrayBuffer());
+      const part = await fetch(`${local}/file?id=${one.id}`, { headers: { Range: 'bytes=10-109' } });
+      const partBuf = Buffer.from(await part.arrayBuffer());
+      check('Handy-App: Datei ganz und als Ausschnitt', full.status === 200 && fullBuf.length > 1000 && part.status === 206 && partBuf.length === 100 && partBuf.equals(fullBuf.subarray(10, 110)));
+      check('Handy-App: Cover', !one.cover || (await fetch(`${local}/cover?c=${encodeURIComponent(one.cover)}`)).status === 200);
+      check('Handy-App: unbekannte Datei 404, OPTIONS 204', (await fetch(`${local}/file?id=nix`)).status === 404 && (await fetch(`${local}/lib`, { method: 'OPTIONS' })).status === 204);
+      check('Fernbedienung: Link in die App', page.includes('tuneline://connect'));
       await js('__tl.X.stopRemote()');
     }
     const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
