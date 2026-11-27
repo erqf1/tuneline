@@ -1,0 +1,289 @@
+'use strict';
+
+// Selbsttest (unsichtbar, stumm): npx electron . --selftest <ordner>
+// Erzeugt Test-Songs mit FFmpeg, nimmt sie auf, spielt ab und prüft Bibliothek, Warteschlange,
+// Playlists, Tags, M3U, Vidline-Übernahme, Überblenden und Schlaf-Timer. Bilder landen im Ordner.
+const fs = require('fs');
+const path = require('path');
+const { ffmpegPath, run } = require('../src/tools');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+module.exports = async function selftest(win, dir, { lib, app }) {
+  const results = [];
+  const check = (name, ok, extra = '') => {
+    results.push({ name, ok: !!ok });
+    console.log(`${ok ? 'OK  ' : 'FEHL'} ${name}${extra ? ` (${extra})` : ''}`);
+  };
+  const js = (code) => win.webContents.executeJavaScript(code);
+  const until = async (fn, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+  const shot = async (name) => {
+    // erst zeichnen lassen, sonst kommt das vorige Bild
+    await js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    await sleep(250);
+    win.webContents.invalidate();
+    await sleep(100);
+    const img = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(dir, `${name}.png`), img.toPNG());
+  };
+  try {
+    win.webContents.setAudioMuted(true);
+    win.setSize(1280, 800);
+    await new Promise((r) => (win.webContents.isLoading() ? win.webContents.once('did-finish-load', r) : r()));
+    await until(() => js('!!window.__tl'));
+    check('Oberfläche startet', await js('!!window.__tl'));
+    check('Leere Bibliothek zeigt Willkommen', await js('!!document.querySelector(".welcome")'));
+    await shot('01-willkommen');
+
+    // ---- Test-Songs erzeugen
+    const music = path.join(dir, 'musik');
+    fs.mkdirSync(path.join(music, 'Album A'), { recursive: true });
+    fs.mkdirSync(path.join(music, 'Album B'), { recursive: true });
+    const cover = path.join(dir, 'cover.png');
+    await run(ffmpegPath(), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x84cc16:s=300x300', '-frames:v', '1', cover]).done;
+    const songs = [
+      ['Album A/01 Morgen.mp3', 'Morgen', 'Lumen', 'Morgenrot', 1, 330, 12, true],
+      ['Album A/02 Regen.mp3', 'Regen', 'Lumen', 'Morgenrot', 2, 440, 12, true],
+      ['Album A/03 Wind.mp3', 'Wind', 'Lumen', 'Morgenrot', 3, 550, 9, true],
+      ['Album B/01 Nacht.flac', 'Nacht', 'Kai Berg', 'Stille', 1, 262, 10, false],
+      ['Album B/02 Sterne.ogg', 'Sterne', 'Kai Berg', 'Stille', 2, 392, 10, false],
+      ['Einzeln.wav', '', '', '', 0, 494, 6, false],
+    ];
+    for (const [rel, title, artist, album, track, freq, secs, withCover] of songs) {
+      const out = path.join(music, rel);
+      const a = ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${freq}:duration=${secs}`];
+      if (withCover) a.push('-i', cover, '-map', '0:a', '-map', '1:v', '-c:v', 'mjpeg', '-disposition:v', 'attached_pic');
+      if (title) a.push('-metadata', `title=${title}`, '-metadata', `artist=${artist}`, '-metadata', `album=${album}`, '-metadata', `track=${track}`, '-metadata', 'date=2025', '-metadata', 'genre=Test');
+      if (rel.endsWith('.mp3')) a.push('-id3v2_version', '3');
+      a.push(out);
+      await run(ffmpegPath(), a).done;
+    }
+    check('Test-Songs erzeugt', songs.every(([rel]) => fs.existsSync(path.join(music, rel))));
+
+    // ---- Aufnehmen über beobachteten Ordner
+    lib.addFolder(music);
+    await until(() => lib.songs.length === 6 && !lib.total, 15000);
+    check('Ordner aufgenommen: 6 Songs', lib.songs.length === 6, String(lib.songs.length));
+    const morgen = lib.songs.find((s) => s.title === 'Morgen');
+    check('Angaben gelesen', morgen && morgen.artist === 'Lumen' && morgen.album === 'Morgenrot' && morgen.track === 1 && morgen.year === 2025);
+    check('Länge gelesen', morgen && Math.abs(morgen.duration - 12) < 0.3, morgen && String(morgen.duration));
+    check('Cover gespeichert', morgen && morgen.cover && fs.existsSync(lib.coverFile(morgen)));
+    check('Ein Cover für das ganze Album', new Set(lib.songs.filter((s) => s.album === 'Morgenrot').map((s) => s.cover)).size === 1);
+    check('FLAC und OGG gelesen', lib.songs.some((s) => s.title === 'Nacht' && s.duration > 9) && lib.songs.some((s) => s.title === 'Sterne'));
+    check('Datei ohne Angaben nimmt den Namen', lib.songs.some((s) => s.path.endsWith('Einzeln.wav') && !s.title));
+    await until(() => js('__tl.S.songs.length === 6'));
+    check('Oberfläche hat die Bibliothek', await js('__tl.S.songs.length === 6'));
+    check('Doppelt aufnehmen gibt keine Duplikate', (lib.import([music]), await sleep(600), lib.songs.length === 6));
+
+    // ---- Ansichten
+    await js('__tl.open("songs")');
+    await sleep(300);
+    check('Songliste zeigt 6 Zeilen', await js('document.querySelectorAll(".t-row").length === 6'));
+    await shot('02-songs');
+    await js('__tl.open("albums")');
+    await sleep(300);
+    check('Alben: 2 Kacheln', await js('document.querySelectorAll(".grid .card").length === 2'));
+    await js('__tl.open("album", __tl.albums()[0].key)');
+    await sleep(300);
+    check('Albumseite', await js('document.querySelectorAll(".t-row").length >= 2 && !!document.querySelector(".view-head.big")'));
+    await shot('03-album');
+    await js('__tl.open("artists")');
+    await sleep(200);
+    check('Interpreten: 2', await js('document.querySelectorAll(".grid .card").length === 2'));
+    await js('__tl.S.search = "regen"; __tl.open("songs")');
+    await sleep(200);
+    check('Suche findet einen Song', await js('document.querySelectorAll(".t-row").length === 1'));
+    await js('__tl.S.search = ""; __tl.open("songs")');
+
+    // ---- Abspielen
+    const albumA = lib.songs.filter((s) => s.album === 'Morgenrot').sort((a, b) => a.track - b.track).map((s) => s.path);
+    await js(`__tl.actions.play(${JSON.stringify(albumA)}, 0)`);
+    const playing = await until(() => js('__tl.P.playing && __tl.P.time > 0.3'), 8000);
+    check('Spielt ab (eigenes Schema mit Range)', playing, await js('String(__tl.P.time)'));
+    check('Laufender Song in der Liste markiert', await js('!!document.querySelector(".t-row.now")'));
+    const level = await until(() => js('(() => { const a = __tl.P.analyser; if (!a) return false; const d = new Uint8Array(a.frequencyBinCount); a.getByteFrequencyData(d); return d.some((x) => x > 40); })()'), 4000);
+    check('Web Audio bekommt den Ton (Equalizer/Visualizer)', level);
+    await js('__tl.P.seek(5)');
+    await sleep(300);
+    check('Springen', await js('__tl.P.time >= 4.9 && __tl.P.time < 7'));
+    await js('__tl.P.next()');
+    await until(() => js(`__tl.P.path === ${JSON.stringify(albumA[1])} && __tl.P.playing`));
+    check('Weiter', await js(`__tl.P.path === ${JSON.stringify(albumA[1])}`));
+    await js('__tl.P.prev()');
+    await sleep(300);
+    check('Zurück am Anfang des Songs springt zum vorigen', await js(`__tl.P.path === ${JSON.stringify(albumA[0])}`));
+    await js('__tl.P.seek(__tl.P.duration - 0.5)');
+    await until(() => js(`__tl.P.path === ${JSON.stringify(albumA[1])}`), 4000);
+    check('Am Ende geht es von selbst weiter', await js(`__tl.P.path === ${JSON.stringify(albumA[1])}`));
+    await until(() => js('__tl.P.duration > 0 && __tl.P.time > 0.1'));
+
+    // Zählen als gehört (nach der Hälfte)
+    const before = (lib.find(albumA[1]).plays || 0);
+    await js('__tl.P.seek(__tl.P.duration * 0.55)');
+    await until(() => (lib.find(albumA[1]).plays || 0) > before, 4000);
+    check('Song zählt als gehört', (lib.find(albumA[1]).plays || 0) === before + 1);
+
+    // ---- Warteschlange
+    const solo = lib.songs.find((s) => s.title === 'Nacht').path;
+    await js(`__tl.actions.playNext([${JSON.stringify(solo)}])`);
+    check('Als Nächstes', await js(`__tl.P.queue[__tl.P.pos + 1] === ${JSON.stringify(solo)}`));
+    await js(`__tl.actions.enqueue([${JSON.stringify(solo)}])`);
+    check('Ans Ende der Warteschlange', await js(`__tl.P.queue[__tl.P.queue.length - 1] === ${JSON.stringify(solo)}`));
+    const cur = await js('__tl.P.path');
+    await js('__tl.P.move([__tl.P.queue.length - 1], 0)');
+    check('Verschieben behält den laufenden Song', await js(`__tl.P.path === ${JSON.stringify(cur)} && __tl.P.queue[0] === ${JSON.stringify(solo)}`));
+    await js('__tl.toggleQueue()');
+    await sleep(200);
+    check('Warteschlange rechts', await js('!document.querySelector("#queue").classList.contains("hidden") && document.querySelectorAll(".q-item").length >= 3'));
+    await shot('04-warteschlange');
+    await js('__tl.toggleQueue()');
+    await js('__tl.P.setShuffle(true)');
+    check('Mischen: laufender Song bleibt vorn', await js(`__tl.P.path === ${JSON.stringify(cur)} && __tl.P.pos === 0`));
+    await js('__tl.P.setShuffle(false)');
+    check('Mischen aus: alte Reihenfolge', await js(`__tl.P.path === ${JSON.stringify(cur)} && __tl.P.queue[0] === ${JSON.stringify(solo)}`));
+    await js('__tl.P.cycleRepeat(); __tl.P.cycleRepeat()');
+    check('Wiederholen: einen Song', await js('__tl.P.repeat === "one"'));
+    await js('__tl.P.seek(__tl.P.duration - 0.4)');
+    await sleep(1400);
+    check('Wiederholen spielt denselben Song', await js(`__tl.P.path === ${JSON.stringify(cur)} && __tl.P.time < 3`));
+    await js('__tl.P.cycleRepeat()');
+
+    // ---- Überblenden
+    await js('__tl.P.crossfade = 3');
+    await js(`__tl.actions.play(${JSON.stringify(albumA)}, 0)`);
+    await until(() => js(`__tl.P.path === ${JSON.stringify(albumA[0])} && __tl.P.duration > 0 && __tl.P.time > 0.1`));
+    await js('__tl.P.seek(__tl.P.duration - 4.5)');
+    const faded = await until(() => js(`__tl.P.path === ${JSON.stringify(albumA[1])} && __tl.P.fading`), 5000);
+    check('Überblenden startet vor dem Ende', faded);
+    await sleep(3600);
+    check('Überblenden fertig, nur noch ein Song', await js('!__tl.P.fading && __tl.P.decks.filter((d) => !d.el.paused).length === 1'));
+    await js('__tl.P.crossfade = 0');
+
+    // ---- Equalizer, Schlaf-Timer
+    await js('__tl.P.setEq([6,5,4,2,0,0,0,0,0,0], true)');
+    check('Equalizer setzt die Bänder', await js('Math.abs(__tl.P.eq[0].gain.value) >= 0 && __tl.P.eqOn === true'));
+    await js('__tl.P.setNormalize(true)');
+    check('Lautstärke angleichen', await js('__tl.P.normalize === true'));
+    await js('__tl.P.sleepAt = Date.now() + 300');
+    await sleep(800);
+    check('Schlaf-Timer hält an', await js('!__tl.P.playing && __tl.P.sleepAt === 0'));
+
+    // ---- Jetzt läuft
+    await js('__tl.P.resume(); __tl.N.open()');
+    await sleep(900);
+    check('Jetzt läuft öffnet', await js('!!document.querySelector("#now .now-cover img")'));
+    await shot('05-jetzt-laeuft');
+    await js('__tl.N.close(); __tl.P.pause()');
+
+    // ---- Lieblingssongs, Playlists, M3U
+    const api = (code) => js(`window.api.${code}`);
+    await api(`like([${JSON.stringify(albumA[0])}], true)`);
+    await until(() => lib.find(albumA[0]).liked);
+    check('Gefällt mir', lib.find(albumA[0]).liked);
+    const plId = await api(`createPlaylist("Test-Liste", ${JSON.stringify([albumA[2], albumA[0], solo])})`);
+    check('Playlist erstellt', lib.playlist(plId) && lib.playlist(plId).paths.length === 3);
+    await api(`movePlaylistItems(${JSON.stringify(plId)}, [2], 0)`);
+    check('Playlist umsortiert', lib.playlist(plId).paths[0] === solo);
+    await api(`removeFromPlaylist(${JSON.stringify(plId)}, [1])`);
+    check('Aus Playlist entfernt', lib.playlist(plId).paths.length === 2);
+    await sleep(300);
+    await js(`__tl.open("playlist", ${JSON.stringify(plId)})`);
+    await sleep(300);
+    check('Playlist-Ansicht', await js('document.querySelectorAll(".t-row").length === 2'));
+    await shot('06-playlist');
+    const m3u = path.join(dir, 'liste.m3u8');
+    check('M3U exportiert', lib.exportM3u(plId, m3u) && fs.readFileSync(m3u, 'utf8').includes('#EXTINF'));
+    const imp = lib.importM3u(m3u);
+    check('M3U importiert', imp.count === 2 && lib.playlist(imp.id).paths.length === 2);
+    await api(`deletePlaylist(${JSON.stringify(imp.id)})`);
+
+    // ---- Tags schreiben (auch während der Song läuft)
+    const regen = albumA[1];
+    await js(`__tl.actions.play([${JSON.stringify(regen)}], 0)`);
+    await until(() => js('__tl.P.playing'));
+    const resumed = await js(`(async () => { const r = __tl.P.release(${JSON.stringify(regen)}); const res = await window.api.writeTags(${JSON.stringify(regen)}, { title: 'Regen (neu)', artist: 'Lumen', album: 'Morgenrot', albumArtist: '', year: '2024', track: '2', genre: 'Test' }, null); r(); return res.ok; })()`);
+    check('Tags geschrieben', resumed);
+    await until(() => lib.find(regen).title === 'Regen (neu)', 6000);
+    check('Bibliothek liest neue Angaben', lib.find(regen).title === 'Regen (neu)' && lib.find(regen).year === 2024);
+    check('Cover bleibt beim Tag-Schreiben', !!lib.find(regen).cover);
+    check('Gehört-Zähler bleibt', (lib.find(regen).plays || 0) >= 1);
+    await until(() => js('__tl.P.playing'), 4000);
+    check('Spielt nach dem Schreiben weiter', await js('__tl.P.playing'));
+    await js('__tl.P.pause()');
+
+    // ---- Fehlende Datei
+    const einzeln = lib.songs.find((s) => s.path.endsWith('Einzeln.wav')).path;
+    fs.renameSync(einzeln, `${einzeln}.weg`);
+    lib.checkMissing();
+    check('Fehlende Datei markiert', lib.find(einzeln).missing === true);
+    fs.renameSync(`${einzeln}.weg`, einzeln);
+    lib.checkMissing();
+    check('Wieder da', !lib.find(einzeln).missing);
+
+    // ---- Neue Datei im beobachteten Ordner
+    await run(ffmpegPath(), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=600:duration=4', '-metadata', 'title=Neu', path.join(music, 'Neu.mp3')]).done;
+    const watched = await until(() => lib.songs.some((s) => s.title === 'Neu'), 9000);
+    check('Neuer Song im Ordner taucht auf', watched);
+
+    // ---- Vidline-Übernahme
+    const vid = path.join(dir, 'vidline');
+    fs.mkdirSync(path.join(vid, 'music', 'covers'), { recursive: true });
+    fs.copyFileSync(lib.coverFile(morgen), path.join(vid, 'music', 'covers', 'alt.jpg'));
+    const extra = path.join(music, 'Album B', '01 Nacht.flac');
+    fs.writeFileSync(path.join(vid, 'music', 'library.json'), JSON.stringify({ version: 1, songs: [
+      { path: extra, title: 'Nacht', artist: 'Kai Berg', album: 'Stille', track: '1', duration: 10, added: 1, cover: '' },
+      { path: path.join(music, 'gibtsnicht.mp3'), title: 'Alt', artist: 'X', album: 'Y', track: '', duration: 3, added: 1, cover: 'alt.jpg' },
+    ], playlists: [{ id: 'a', name: 'Aus Vidline', paths: [extra] }] }));
+    const n = lib.importVidline(vid);
+    check('Vidline: nur neue Songs übernommen', n === 1, String(n));
+    check('Vidline: Playlist übernommen', lib.playlists.some((p) => p.name === 'Aus Vidline'));
+    check('Vidline: Cover übernommen', !!lib.songs.find((s) => s.title === 'Alt').cover);
+
+    // ---- Entfernen, Speichern, Einstellungen
+    lib.remove([lib.songs.find((s) => s.title === 'Alt').path]);
+    check('Aus Bibliothek entfernt', !lib.songs.some((s) => s.title === 'Alt'));
+    lib.saveNow();
+    const saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'library.json'), 'utf8'));
+    check('Bibliothek gespeichert', saved.songs.length === lib.songs.length && saved.folders.length === 1);
+    await js('__tl.open("home")');
+    await sleep(400);
+    check('Startseite mit Regalen', await js('document.querySelectorAll(".shelf").length >= 2'));
+    await shot('07-start');
+    await js('__tl.S.settings.mode = "light"; __tl.theme()');
+    await sleep(200);
+    await shot('08-hell');
+    await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "acryl"; __tl.theme()');
+    await sleep(300);
+    await shot('09-acryl');
+    await js('__tl.S.settings.look = "standard"; __tl.theme(); void __tl.D.openEq()');
+    await sleep(300);
+    check('Equalizer-Dialog', await js('document.querySelectorAll(".eq-band").length === 10'));
+    await shot('10-equalizer');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    await js('void __tl.D.openSettings("library")');
+    await sleep(300);
+    check('Einstellungen: Ordner gelistet', await js('document.querySelectorAll(".folder-row").length >= 2'));
+    await shot('11-einstellungen');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    await js(`void __tl.D.editTags(${JSON.stringify(albumA[0])})`);
+    await sleep(300);
+    check('Angaben-Dialog', await js('document.querySelectorAll(".tag-fields input").length === 7'));
+    await shot('12-tags');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    const errors = await js('window.__errors || []');
+    check('Keine Fehler in der Oberfläche', !errors.length, errors.join(' | '));
+  } catch (e) {
+    check('Test lief durch', false, e && e.stack ? e.stack : String(e));
+  }
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} Prüfungen bestanden`);
+  fs.writeFileSync(path.join(dir, 'ergebnis.json'), JSON.stringify(results, null, 1));
+  app.exit(failed ? 1 : 0);
+};

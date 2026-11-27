@@ -1,0 +1,40 @@
+# Tuneline
+
+Deine Musik an einem Ort: Bibliothek mit Alben, Interpreten und Playlists, Equalizer, Überblenden und Musik per Link.
+Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid/) – als eigenes Programm und mit deutlich mehr drin.
+
+**Website:** https://mert.win/tune/ · **Download:** [Releases](https://github.com/erqf1/tuneline/releases/latest)
+
+## Was Tuneline kann
+
+- **Bibliothek** – Songs, Alben, Interpreten, Lieblingssongs, zuletzt gehört und meistgehört. Titel, Alben und Cover liest Tuneline aus den Dateien.
+- **Beobachtete Ordner** – neue Songs im Musikordner tauchen von selbst auf, fehlende werden markiert.
+- **Playlists** – erstellen, per Ziehen sortieren, als M3U importieren und exportieren.
+- **Warteschlange** – „Als Nächstes“, „Zur Warteschlange“, umsortieren, Zufall und Wiederholen.
+- **Jetzt läuft** – großes Cover auf verschwommenem Hintergrund und ein Visualizer (Balken, Welle, Ring).
+- **Klang** – 10-Band-Equalizer mit Voreinstellungen, Lautstärke angleichen, Überblenden (0–12 s) oder lückenlos.
+- **Windows-Medienanzeige** – Cover und Titel in der Lautstärke-Anzeige, Medientasten und Knöpfe in der Taskleiste.
+- **Angaben bearbeiten** – Titel, Interpret, Album, Jahr, Genre und Cover (MP3, M4A, FLAC); der Ton wird nur kopiert.
+- **Musik per Link** – mit [yt-dlp](https://github.com/yt-dlp/yt-dlp), das beim ersten Benutzen geladen wird. Nur herunterladen, was du darfst.
+- **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Stil Acryl, Akzentfarbe, 12 Sprachen.
+
+Aus Vidline umgestiegen? Beim ersten Start übernimmt Tuneline die Bibliothek, Cover und Playlists des alten Musik-Plugins automatisch.
+
+## Entwickeln
+
+```bash
+npm install
+npm run ffmpeg      # FFmpeg nach vendor/ (zum Tags-Schreiben und für yt-dlp)
+npm start
+```
+
+- `src/main.js` – Hauptprozess: Fenster, eigenes Schema `tune://` (Oberfläche, Musik mit Range-Anfragen, Cover vom selben Ursprung, sonst bekäme Web Audio nur Stille), Updates
+- `src/library.js` – Bibliothek, Playlists, beobachtete Ordner, Vidline-Übernahme
+- `src/tools.js` – Tags schreiben mit FFmpeg, yt-dlp
+- `src/renderer/js/player.js` – zwei Audio-Decks für Überblenden, Web Audio mit Equalizer und Analyse
+- `npx electron . --selftest <ordner>` – unsichtbarer, stummer Selbsttest (64 Prüfungen, erzeugt Test-Songs mit FFmpeg)
+- `npx electron . --siteshots <ordner>` – Bilder für die Website
+
+## Lizenz
+
+Apache License 2.0

@@ -1,0 +1,64 @@
+'use strict';
+
+// Schmale Brücke zwischen Oberfläche und Hauptprozess (keine Node-APIs im Renderer).
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
+const on = (channel, cb) => {
+  const f = (_e, payload) => cb(payload);
+  ipcRenderer.on(channel, f);
+  return () => ipcRenderer.removeListener(channel, f);
+};
+
+contextBridge.exposeInMainWorld('api', {
+  info: () => invoke('app:info'),
+  getSettings: () => invoke('settings:get'),
+  setSettings: (s) => invoke('settings:set', s),
+  initialFiles: () => invoke('app:initial-files'),
+  onOpenFiles: (cb) => on('app:open-files', cb),
+  onClosing: (cb) => on('app:closing', cb),
+  onSystemTheme: (cb) => on('app:system-theme', cb),
+  onCommand: (cb) => on('player:command', cb),
+  nowPlaying: (info) => invoke('app:now-playing', info),
+  thumbIcons: (icons) => invoke('app:thumb-icons', icons),
+  quit: () => invoke('app:quit'),
+
+  library: () => invoke('lib:get'),
+  onLibrary: (cb) => on('lib:changed', cb),
+  onProgress: (cb) => on('lib:progress', cb),
+  importPaths: (paths, playlist) => invoke('lib:import', paths, playlist),
+  removeSongs: (paths) => invoke('lib:remove', paths),
+  refreshSong: (p) => invoke('lib:refresh', p),
+  played: (p) => invoke('lib:played', p),
+  like: (paths, on2) => invoke('lib:like', paths, on2),
+  checkMissing: () => invoke('lib:check-missing'),
+  importVidline: () => invoke('lib:vidline'),
+
+  createPlaylist: (name, paths) => invoke('pl:create', name, paths),
+  renamePlaylist: (id, name) => invoke('pl:rename', id, name),
+  deletePlaylist: (id) => invoke('pl:delete', id),
+  addToPlaylist: (id, paths) => invoke('pl:add', id, paths),
+  removeFromPlaylist: (id, idx) => invoke('pl:remove', id, idx),
+  movePlaylistItems: (id, idx, to) => invoke('pl:move', id, idx, to),
+  importM3u: () => invoke('pl:import-m3u'),
+  exportM3u: (id) => invoke('pl:export-m3u', id),
+
+  addFolder: () => invoke('folders:add'),
+  removeFolder: (dir) => invoke('folders:remove', dir),
+
+  openDialog: (opts) => invoke('file:open-dialog', opts),
+  pickFolder: (opts) => invoke('file:pick-folder', opts),
+  pickImage: (opts) => invoke('file:pick-image', opts),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+
+  canEmbedCover: (file) => invoke('tags:can-cover', file),
+  writeTags: (file, tags, cover) => invoke('tags:write', file, tags, cover),
+
+  download: (opts) => invoke('dl:start', opts),
+  cancelDownload: () => invoke('dl:cancel'),
+  defaultDownloadDir: () => invoke('dl:default-dir'),
+  onDownload: (cb) => on('dl:status', cb),
+
+  openExternal: (url) => invoke('shell:open-external', url),
+  reveal: (p) => invoke('shell:reveal', p),
+});
