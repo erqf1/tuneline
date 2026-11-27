@@ -18,7 +18,7 @@ export function coverEl(s, size, { round = false, cls = '' } = {}) {
   const url = typeof s === 'string' ? (/\.jpg$/i.test(s) ? `tune://app/cover/${s}` : null) : coverUrl(s);
   const el = h('div', { class: `cover ${round ? 'round' : ''} ${cls}`, style: { width: `${size}px`, height: `${size}px` } });
   if (url) {
-    const img = h('img', { src: url, loading: 'lazy', decoding: 'async', draggable: 'false', alt: '' });
+    const img = h('img', { src: url, decoding: 'async', draggable: 'false', alt: '' });
     img.addEventListener('error', () => img.replaceWith(placeholder(s, size)));
     el.append(img);
   } else el.append(placeholder(s, size));
