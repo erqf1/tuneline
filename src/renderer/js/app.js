@@ -9,6 +9,7 @@ import {
 import * as V from './views.js';
 import * as N from './nowplaying.js';
 import * as D from './dialogs.js';
+import * as X from './extras.js';
 
 const P = S.player;
 // Fehler sammeln (für den Selbsttest)
@@ -71,10 +72,17 @@ const actions = {
   importFiles,
   openDownload: () => D.openDownload(),
   importVidline,
+  tempoMenu: (e) => X.tempoMenu(e),
+  trashSongs: (p) => X.trashSongs(p),
+  rerender: () => V.render(),
+  remoteDialog: () => X.remoteDialog(),
+  duplicates: () => X.openDuplicates(),
+  discord: () => X.updateDiscord(),
 };
 V.setActions(actions);
 N.setActions(actions);
 D.setActions(actions);
+X.setActions(actions);
 
 function open(kind, key = null) {
   const cur = S.view;
@@ -188,7 +196,8 @@ function renderSide() {
       navItem('artists', t('artists'), 'artist'),
       navItem('liked', t('liked'), 'heart'),
       navItem('recent', t('recent'), 'clock'),
-      navItem('top', t('mostPlayed'), 'fire')),
+      navItem('top', t('mostPlayed'), 'fire'),
+      navItem('stats', t('stats'), 'chart')),
     h('div', { class: 'nav-title' }, h('span', { text: t('playlists') }),
       h('button', { class: 'icon-btn small', title: t('newPlaylist'), html: svg('plus', 16), onclick: async () => {
         const name = await prompt(t('newPlaylist'), t('playlistName'), '', { okLabel: t('create'), cancelLabel: t('cancel') });
@@ -360,6 +369,7 @@ function buildBar() {
         h('button', { id: 'b-repeat', class: 'icon-btn', title: `${t('repeat')} (R)`, onclick: cycleRepeat })),
       h('div', { class: 'seek-row' }, h('span', { id: 't-cur', class: 'time', text: '0:00' }), seek, h('span', { id: 't-dur', class: 'time', text: '0:00' }))),
     h('div', { class: 'bar-right' },
+      h('button', { id: 'b-tempo', class: 'icon-btn', title: t('tempo'), onclick: (e) => X.tempoMenu(e) }, icon('wave', 17)),
       h('button', { id: 'b-sleep', class: 'icon-btn', title: t('sleepTimer'), onclick: sleepMenu }, icon('moon', 17)),
       h('button', { id: 'b-eq', class: 'icon-btn', title: t('equalizer'), onclick: () => D.openEq() }, icon('eq', 18)),
       h('button', { class: 'icon-btn', title: `${t('queue')} (Q)`, onclick: toggleQueue }, icon('queue', 18)),
@@ -393,6 +403,7 @@ function updateBar() {
   paintRange(vol);
   $('#b-eq').classList.toggle('on', !!S.settings.eq.on);
   $('#b-sleep').classList.toggle('on', !!P.sleepAt);
+  $('#b-tempo').classList.toggle('on', P.effect !== 'none' || Math.abs(P.rate - 1) > 0.001);
   const s = songOf(P.path);
   const like = $('#bar-like');
   like.innerHTML = svg(s && s.liked ? 'heartFill' : 'heart', 17);
@@ -416,7 +427,7 @@ function updateTime() {
   }
   if ('mediaSession' in navigator && d && P.path) {
     try {
-      navigator.mediaSession.setPositionState({ duration: d, position: Math.min(P.time, d), playbackRate: 1 });
+      navigator.mediaSession.setPositionState({ duration: d, position: Math.min(P.time, d), playbackRate: P.effectiveRate() });
     } catch {
       // egal
     }
@@ -626,6 +637,7 @@ function wirePlayer() {
     V.refreshNow();
     api.nowPlaying({ title: document.title, playing: P.playing });
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = P.path ? (P.playing ? 'playing' : 'paused') : 'none';
+    X.updateDiscord();
     rememberState();
   });
   P.addEventListener('track', updateTrack);
@@ -639,7 +651,10 @@ function wirePlayer() {
     rememberState(true);
   });
   P.addEventListener('volume', updateBar);
-  P.addEventListener('played', (e) => api.played(e.detail.path));
+  P.addEventListener('played', (e) => {
+    api.played(e.detail.path);
+    X.noteHistory(e.detail.path);
+  });
   P.addEventListener('sleep', () => {
     updateBar();
     toast(t('sleepDone'));
@@ -690,6 +705,7 @@ async function main() {
   P.crossfade = S.settings.crossfade;
   P.normalize = !!S.settings.normalize;
   P.setEq(S.settings.eq.gains, S.settings.eq.on);
+  P.setTempo(S.settings.rate || 1, S.settings.effect || 'none');
   setLibrary(await api.library());
   S.view = S.settings.view && S.settings.view.kind ? S.settings.view : { kind: 'home', key: null };
   build();
@@ -725,6 +741,7 @@ async function main() {
     progTimer = setTimeout(renderSide, p.total ? 250 : 0);
   });
   api.onOpenFiles(openFiles);
+  api.onRemote((c) => X.handleRemote(c));
   api.onSystemTheme((dark) => {
     S.info.dark = dark;
     theme();
@@ -742,7 +759,7 @@ async function main() {
   }
   openFiles(await api.initialFiles());
   if (S.info.selfTest) {
-    window.__tl = { S, P, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
+    window.__tl = { X, S, P, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
   }
 }
 

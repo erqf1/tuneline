@@ -9,7 +9,7 @@ let canvas = null;
 let mode = 'bars';
 let peaks = null;
 // Songtexte und Tempo kommen mit 1.2.0
-export const FEATURES_12 = false;
+export const FEATURES_12 = true;
 let side = 'next';
 let lyricsFor = null;
 let lyrics = null; // { lines: [{ t, text }] | null, plain, state }

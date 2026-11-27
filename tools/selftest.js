@@ -309,6 +309,46 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     check('Angaben-Dialog', await js('document.querySelectorAll(".tag-fields input").length === 7'));
     await shot('12-tags');
     await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    // ---- 1.2.0: Tempo, Statistik, Duplikate, Löschen, Fernbedienung, Songtext
+    await js('__tl.P.setTempo(1.25, "none")');
+    check('Tempo 1,25×', await js('__tl.P.decks.every((d) => Math.abs(d.el.playbackRate - 1.25) < 0.01)'));
+    await js('__tl.P.setTempo(1, "slowed")');
+    check('Slowed + Reverb: langsamer, Hall an', await js('__tl.P.decks[0].el.playbackRate < 0.9 && __tl.P.decks[0].el.preservesPitch === false'));
+    await js('__tl.P.setTempo(1, "none")');
+    await js('__tl.X.loadHistory(true).then(() => __tl.open("stats"))');
+    await sleep(700);
+    check('Statistik zeigt Karten und Top-Songs', await js('document.querySelectorAll(".stat-card").length === 4 && document.querySelectorAll(".stat-row").length >= 1'));
+    await shot('14-statistik');
+    const dupPath = path.join(music, 'Album A', '01 Morgen (Kopie).mp3');
+    fs.copyFileSync(path.join(music, 'Album A', '01 Morgen.mp3'), dupPath);
+    lib.import([dupPath]);
+    await until(() => lib.find(dupPath), 8000);
+    await sleep(500);
+    await js('void __tl.X.openDuplicates()');
+    await sleep(400);
+    check('Duplikate gefunden', await js('document.querySelectorAll(".dup-group").length === 1'));
+    await shot('15-duplikate');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    const tr = await js(`window.api.trash([${JSON.stringify(dupPath)}])`);
+    check('Datei löschen: weg von der Platte und aus der Bibliothek', tr.done === 1 && !fs.existsSync(dupPath) && !lib.find(dupPath));
+    const rem = await js('__tl.X.startRemote()');
+    check('Fernbedienung startet', !!rem.url, rem.url || 'keine Adresse');
+    if (rem.url) {
+      const local = rem.url.replace(/\/\/[^/:]+:/, '//127.0.0.1:');
+      await sleep(1300);
+      const page = await (await fetch(local)).text();
+      check('Fernbedienung: Seite', page.includes('Tuneline') && page.includes('/cmd'));
+      const st = await (await fetch(`${local}/state`)).json();
+      check('Fernbedienung: Stand', typeof st.title === 'string' && Array.isArray(st.queue));
+      const was = await js('__tl.P.playing');
+      await fetch(`${local}/cmd`, { method: 'POST', body: JSON.stringify({ c: 'toggle' }) });
+      await sleep(500);
+      check('Fernbedienung: Abspielen/Pause', (await js('__tl.P.playing')) !== was);
+      check('Ohne Schlüssel kein Zugriff', (await fetch(local.replace(/\/r\/[^/]+/, '/r/falsch'))).status === 404);
+      await js('__tl.X.stopRemote()');
+    }
+    const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
+    check('Songtext von LRCLIB (Netz)', !!(ly && (ly.synced || ly.offline)), ly && ly.offline ? 'offline' : '');
     const errors = await js('window.__errors || []');
     check('Keine Fehler in der Oberfläche', !errors.length, errors.join(' | '));
   } catch (e) {

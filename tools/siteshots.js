@@ -84,6 +84,10 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     await js(`void __tl.D.editTags(${JSON.stringify(tracks[1])})`);
     await shot('tags');
     await closeDialog();
+    // Statistik mit erfundenem Verlauf der letzten Wochen
+    await js(`__tl.X.loadHistory(true).then((h) => { const songs = __tl.S.songs; const now = Date.now(); for (let i = 0; i < 260; i++) { const s = songs[(i * 7 + (i % 5)) % Math.min(songs.length, 14 + (i % 9))]; h.push({ p: s.path, t: now - Math.floor((i * 2.6 + (i % 7)) * 3600 * 1000), d: Math.round(s.duration) }); } __tl.open("stats"); })`);
+    await sleep(800);
+    await shot('stats');
     await js('__tl.S.settings.mode = "light"; __tl.theme(); __tl.open("artists")');
     await shot('light');
     await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "acryl"; __tl.theme(); __tl.open("home")');

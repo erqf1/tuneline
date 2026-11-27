@@ -1,6 +1,7 @@
 // Ansichten der Bibliothek: Start, Songs, Alben, Interpreten, Playlists, Lieblingssongs, Verlauf, Meistgehört.
 import { h, $, showMenu, prompt, confirm, toast } from './ui.js';
 import { icon, svg } from './icons.js';
+import * as X from './extras.js';
 import {
   S, api, t, songOf, titleOf, artistOf, albumOf, coverUrl, fmtTime, fmtTotal, cmp, hueFor, albums, artists,
   sortAlbumTracks, matches, albumKey, baseName,
@@ -218,6 +219,7 @@ function songTable(rows, opts = {}) {
     }
     if (opts.playlist) items.push({ label: t('removeFromPlaylist'), run: () => api.removeFromPlaylist(opts.playlist, idx) });
     items.push({ label: t('removeFromLibrary'), run: () => A.removeSongs(paths) });
+    items.push({ label: t('deleteFile'), run: () => X.trashSongs(paths) });
     showMenu(items, x, y, { alignRight });
   }
 
@@ -513,6 +515,7 @@ export function render() {
   else if (v.kind === 'album') page = viewAlbum(v.key);
   else if (v.kind === 'artist') page = viewArtist(v.key);
   else if (v.kind === 'playlist') page = viewPlaylist(v.key);
+  else if (v.kind === 'stats') page = X.viewStats(header, coverEl);
   else page = viewHome();
   const sc = h('div', { class: 'scroll' }, page);
   main.replaceChildren(sc);

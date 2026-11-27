@@ -10,6 +10,7 @@ const { Readable } = require('stream');
 const { Library, isAudio, extOf } = require('./library');
 const { writeTags, canEmbedCover, Downloader } = require('./tools');
 const spotify = require('./spotify');
+const { Lyrics, History, Discord, Remote } = require('./extras');
 const { t: tr } = require('./shared/i18n');
 
 const APP_ID = 'win.mert.Tuneline';
@@ -37,6 +38,10 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 let win = null;
 let lib = null;
 let dl = null;
+let lyrics = null;
+let history = null;
+const discord = new Discord();
+let remote = null;
 let settings = {};
 const pendingFiles = [];
 
@@ -264,7 +269,51 @@ ipcMain.handle('lib:get', () => lib.snapshot());
 ipcMain.handle('lib:import', (_e, paths, playlist) => lib.import(paths, playlist || null));
 ipcMain.handle('lib:remove', (_e, paths) => lib.remove(paths));
 ipcMain.handle('lib:refresh', (_e, p) => lib.refresh(p));
-ipcMain.handle('lib:played', (_e, p) => lib.played(p));
+ipcMain.handle('lib:played', (_e, p) => {
+  lib.played(p);
+  const s = lib.find(p);
+  if (s) history.add({ p: s.path, t: Date.now(), d: Math.round(s.duration || 0) });
+});
+ipcMain.handle('stats:history', () => history.items);
+// In den Papierkorb (nicht endgültig) und aus der Bibliothek nehmen
+ipcMain.handle('lib:trash', async (_e, paths) => {
+  const done = [];
+  const failed = [];
+  for (const p of paths) {
+    try {
+      // Selbsttest: nicht in den echten Papierkorb
+      if (selfTest) fs.unlinkSync(p);
+      else await shell.trashItem(p);
+      done.push(p);
+    } catch {
+      if (!fs.existsSync(p)) done.push(p);
+      else failed.push(p);
+    }
+  }
+  if (done.length) lib.remove(done);
+  return { done: done.length, failed };
+});
+ipcMain.handle('lyrics:get', (_e, info) => lyrics.get(info));
+ipcMain.handle('discord:set', (_e, { on, appId, activity }) => {
+  if (!on || !appId) return discord.close();
+  discord.connect(appId);
+  discord.set(activity);
+});
+ipcMain.handle('remote:start', async () => {
+  if (!remote) {
+    remote = new Remote({
+      coverFile: (name) => (name ? path.join(lib.coverDir, path.basename(name)) : null),
+      onCommand: (c) => send('remote:command', c),
+    });
+  }
+  return { url: await remote.start(require('./remote-page')), ips: remote.addresses() };
+});
+ipcMain.handle('remote:stop', () => {
+  if (remote) remote.stop();
+});
+ipcMain.handle('remote:state', (_e, st) => {
+  if (remote) remote.state = st;
+});
 ipcMain.handle('lib:like', (_e, paths, on) => lib.setLiked(paths, on));
 ipcMain.handle('lib:check-missing', () => lib.checkMissing());
 ipcMain.handle('pl:create', (_e, name, paths) => lib.createPlaylist(name, paths || []));
@@ -527,6 +576,8 @@ app.whenReady().then(() => {
   lib.on('changed', () => send('lib:changed', lib.snapshot()));
   lib.on('progress', (p) => send('lib:progress', p));
   dl = new Downloader(path.join(app.getPath('userData'), 'tools'), net);
+  lyrics = new Lyrics(path.join(app.getPath('userData'), 'lyrics'), (u, o) => net.fetch(u, o));
+  history = new History(path.join(app.getPath('userData'), 'history.json'));
   setupProtocol();
   buildMenu();
   createWindow();
@@ -546,6 +597,9 @@ app.on('before-quit', () => {
   if (dl) dl.cancel();
   try {
     if (lib) lib.close();
+    if (history) history.save();
+    discord.close();
+    if (remote) remote.stop();
     writeJson(userFile('settings.json'), settings);
   } catch {
     // egal

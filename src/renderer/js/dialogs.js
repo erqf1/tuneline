@@ -60,6 +60,16 @@ export async function openSettings(tab = 'general') {
       e.currentTarget.parentElement.querySelectorAll('.swatch').forEach((s) => s.classList.remove('on'));
       e.currentTarget.classList.add('on');
     } })))),
+    h('div', { class: 'opt' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.settings.discord, onchange: (e) => {
+      S.settings.discord = e.target.checked;
+      saveSettings();
+      A.discord && A.discord();
+    } }), t('setDiscord')),
+      h('input', { class: 'input', placeholder: t('discordId'), value: S.settings.discordId || '', spellcheck: 'false', onchange: (e) => {
+        S.settings.discordId = e.target.value.trim();
+        saveSettings();
+      } }),
+      h('p', { class: 'hint', text: t('discordHint') })),
     h('div', { class: 'about' },
       h('div', { class: 'about-head', html: `${A.logo(36)}<div><b>Tuneline</b><br>${t('version', { v: S.info.version })}</div>` }),
       h('div', { text: t('licenseNote') }),
@@ -83,10 +93,15 @@ export async function openSettings(tab = 'general') {
       S.settings.resume = v;
       saveSettings();
     }),
-    h('button', { class: 'btn', onclick: () => {
-      if (close) close(1);
-      openEq();
-    } }, icon('eq', 16), t('equalizer')));
+    h('div', { class: 'row-btns' },
+      h('button', { class: 'btn', onclick: () => {
+        if (close) close(1);
+        openEq();
+      } }, icon('eq', 16), t('equalizer')),
+      h('button', { class: 'btn', onclick: () => {
+        if (close) close(1);
+        A.remoteDialog();
+      } }, icon('phone', 16), t('phoneRemote'))));
 
   const library = () => {
     const folders = h('div', { class: 'folders' });
@@ -114,6 +129,11 @@ export async function openSettings(tab = 'general') {
           dlDir.textContent = d;
           saveSettings();
         } }))),
+      h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('dupsTitle') }),
+        h('button', { class: 'btn', onclick: () => {
+          if (close) close(1);
+          A.duplicates();
+        } }, icon('search', 16), t('findDups'))),
       h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('takeVidline') }),
         h('button', { class: 'btn', onclick: () => A.importVidline() }, icon('download', 16), t('takeVidlineBtn')),
         h('p', { class: 'hint', text: t('vidlineHint') })));
