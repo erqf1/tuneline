@@ -127,6 +127,20 @@ function ytDlpUrl() {
   return base + (process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux');
 }
 
+// YouTube-Titel wie „Interpret - Titel (Official Video)“: Interpret und Titel trennen, Zusätze weglassen.
+// Ohne Bindestrich bleibt der Kanal (ohne „ - Topic“) der Interpret.
+const TAG_FIX = [
+  '--parse-metadata', '%(artist,creator,uploader,channel)s:%(meta_artist)s',
+  '--replace-in-metadata', 'meta_artist', ' - Topic$', '',
+  '--parse-metadata', '%(track,title)s:%(meta_title)s',
+  '--parse-metadata', 'title:(?P<meta_artist>.+?) [-–—] (?P<meta_title>.+)',
+  '--replace-in-metadata', 'meta_title', '(?i)\\s*[\\(\\[](official|offizielles|lyrics?|audio|video|music video|visuali[sz]er|hd|hq|4k|mv|clip officiel)[^\\)\\]]*[\\)\\]]', '',
+  '--replace-in-metadata', 'meta_title', '\\s+$', '',
+  '--parse-metadata', '%(meta_title)s:%(title)s',
+];
+
+const AUDIO_EXT = /\.(mp3|m4a|aac|flac|wav|ogg|oga|opus|weba)(?:$|[?#])/i;
+
 class Downloader {
   constructor(dir, net) {
     this.dir = dir;
@@ -173,6 +187,96 @@ class Downloader {
   running() {
     return !!this.proc;
   }
+  /** YouTube durchsuchen (ohne zu laden): Titel, Kanal, Länge, Vorschaubild */
+  async search(q) {
+    await this.setup(() => {});
+    const out = [];
+    const { done } = run(this.bin, ['--flat-playlist', '--no-warnings', '-J', `ytsearch20:${q}`], {
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+      onLine: (l) => out.push(l),
+    });
+    const r = await done;
+    let j = null;
+    try {
+      j = JSON.parse(out.find((l) => l.startsWith('{')) || '');
+    } catch {
+      j = null;
+    }
+    if (!j) throw new Error(r.err || 'yt-dlp');
+    return (j.entries || []).filter((e) => e && e.id).map((e) => {
+      const thumbs = (e.thumbnails || []).filter((x) => x.url).sort((a, b) => (a.width || 0) - (b.width || 0));
+      return {
+        source: 'youtube', id: e.id, title: e.title || '', artist: (e.channel || e.uploader || '').replace(/ - Topic$/, ''),
+        album: '', duration: e.duration || 0, cover: (thumbs.find((x) => (x.width || 0) >= 300) || thumbs[thumbs.length - 1] || {}).url || '',
+        url: e.url && /^https?:/.test(e.url) ? e.url : `https://www.youtube.com/watch?v=${e.id}`,
+      };
+    });
+  }
+  /**
+   * Einen Treffer laden. YouTube: direkt. Spotify: passenden Ton auf YouTube suchen, danach die
+   * Angaben und das Cover von Spotify in die Datei schreiben.
+   */
+  async downloadOne(item, opts, onStatus) {
+    if (item.source === 'spotify') {
+      const q = `${item.artist} - ${item.title}`.trim();
+      const r = await this.download({ ...opts, url: `ytsearch1:${q} audio`, wholeList: false }, onStatus);
+      if (!r.ok || !r.files[0]) return r;
+      let cover = null;
+      if (item.cover) {
+        try {
+          const res = await this.net.fetch(item.cover);
+          if (res.ok) {
+            cover = path.join(require('os').tmpdir(), `tuneline-sp-${Date.now()}.jpg`);
+            fs.writeFileSync(cover, Buffer.from(await res.arrayBuffer()));
+          }
+        } catch {
+          cover = null;
+        }
+      }
+      await writeTags(r.files[0], { title: item.title, artist: item.artist, album: item.album, albumArtist: '', year: item.year || '', track: item.track || '', genre: '' }, cover);
+      if (cover) fs.promises.unlink(cover).catch(() => {});
+      return r;
+    }
+    return this.download({ ...opts, url: item.url, wholeList: false }, onStatus);
+  }
+  /** Direkter Link zu einer Musikdatei (…/song.mp3): einfach herunterladen, nichts umwandeln */
+  async downloadDirect(url, dir, onStatus) {
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await this.net.fetch(url, { headers: { 'User-Agent': 'Tuneline' } });
+    if (!res.ok) return { ok: false, files: [], error: `HTTP ${res.status}` };
+    const type = res.headers.get('content-type') || '';
+    let name = '';
+    const cd = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') || '');
+    if (cd) name = decodeURIComponent(cd[1]);
+    if (!name) name = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
+    const ext = (AUDIO_EXT.exec(name) || [])[1] || ({ 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/flac': 'flac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/aac': 'aac', 'audio/opus': 'opus' })[type.split(';')[0]];
+    if (!ext) return { ok: false, files: [], error: 'notAudio' };
+    name = (name.replace(/[\\/:*?"<>|]/g, '_').replace(AUDIO_EXT, '') || 'download').slice(0, 120);
+    let file = path.join(dir, `${name}.${ext}`);
+    for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${name} (${i}).${ext}`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const tmp = `${file}.part`;
+    const out = fs.createWriteStream(tmp);
+    let got = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.length;
+      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
+      onStatus({ phase: 'download', ratio: total ? got / total : 0, index: 1, count: 1, title: name });
+    }
+    await new Promise((r) => out.end(r));
+    fs.renameSync(tmp, file);
+    return { ok: true, files: [file], listTitle: '' };
+  }
+  static isDirect(url) {
+    try {
+      return AUDIO_EXT.test(new URL(url).pathname);
+    } catch {
+      return false;
+    }
+  }
   cancel() {
     if (this.proc) this.proc.kill();
   }
@@ -187,6 +291,7 @@ class Downloader {
     const started = Date.now();
     const a = ['--newline', '--no-colors', '--ignore-errors', '--no-mtime', '--progress',
       '-x', '--audio-format', opts.format || 'mp3', '--audio-quality', '0',
+      ...TAG_FIX,
       '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
       '-P', opts.dir, '-o', '%(title)s.%(ext)s',
       opts.wholeList ? '--yes-playlist' : '--no-playlist',

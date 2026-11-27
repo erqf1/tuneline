@@ -3,7 +3,7 @@ import { h, $, dialog, toast } from './ui.js';
 import { icon, svg } from './icons.js';
 import { ACCENTS } from './theme.js';
 import { EQ_FREQS, EQ_PRESETS } from './player.js';
-import { S, api, t, LANGS, saveSettings, songOf, titleOf, coverUrl } from './state.js';
+import { S, api, t, LANGS, saveSettings, songOf, titleOf, coverUrl, fmtTime } from './state.js';
 
 let A = null;
 export function setActions(a) {
@@ -194,98 +194,268 @@ export async function openEq() {
   await dialog({ title: t('equalizer'), body, wide: true, buttons: [{ label: t('close'), value: 1, primary: true }] });
 }
 
-// ---------------------------------------------------------------- Musik per Link (yt-dlp)
+// ---------------------------------------------------------------- Musik holen: Suche (YouTube, Spotify), Link, Dateien
 let dlOpen = false;
-export async function openDownload(prefill = '') {
+export async function openDownload(prefill = '', startTab = null) {
   if (dlOpen) return;
   dlOpen = true;
   if (!S.settings.dlDir) S.settings.dlDir = await api.defaultDownloadDir();
-  const url = h('input', { class: 'input', placeholder: t('dlLinkPh'), value: prefill, spellcheck: 'false' });
+  let tab = startTab || (prefill ? 'link' : S.settings.getTab || 'search');
+  let source = S.settings.getSource || 'youtube';
   let fmt = S.settings.dlFormat || 'mp3';
-  const fmtSeg = h('div', { class: 'seg' }, [['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus']].map(([v, l]) => h('button', { class: v === fmt ? 'on' : '', text: l, onclick: (e) => {
+  let running = false;
+  let results = [];      // aktuelle Trefferliste
+  let listTitle = '';    // Name, falls die Liste eine Spotify-Playlist ist
+  const rowEls = [];
+
+  const tabs = h('div', { class: 'seg get-tabs' });
+  const pane = h('div', { class: 'get-pane' });
+  const bar = h('div', { class: 'progress hidden' }, h('i'));
+  const status = h('div', { class: 'dl-status' });
+  const log = h('pre', { class: 'error-text hidden' });
+  const closeBtn = h('button', { class: 'btn', text: t('close') });
+
+  const setBusy = (on) => {
+    running = on;
+    closeBtn.textContent = on ? t('cancel') : t('close');
+    pane.querySelectorAll('.need-idle').forEach((b) => {
+      b.disabled = on;
+    });
+  };
+  const fail = (msg, details) => {
+    bar.classList.add('hidden');
+    status.textContent = msg;
+    if (details) {
+      log.textContent = String(details).slice(-4000);
+      log.classList.remove('hidden');
+    }
+  };
+  const off = api.onDownload((st) => {
+    bar.classList.remove('hidden');
+    if (st.phase === 'setup') status.textContent = t('dlSetup');
+    else if (st.phase === 'update') status.textContent = t('dlUpdate');
+    else if (st.phase === 'download') {
+      bar.firstChild.style.width = `${Math.round((st.ratio || 0) * 1000) / 10}%`;
+      status.textContent = st.count > 1 ? t('dlProgressN', { i: st.index, n: st.count, title: st.title }) : t('dlProgress', { title: st.title });
+    }
+  });
+  const offItem = api.onFetchItem((e) => {
+    const row = rowEls[e.index];
+    if (!row) return;
+    row.classList.remove('running', 'done', 'error');
+    row.classList.add(e.state);
+    const b = row.querySelector('.get-dl');
+    if (b) b.innerHTML = svg(e.state === 'done' ? 'check' : e.state === 'error' ? 'alert' : 'download', 16);
+  });
+
+  const fmtSeg = () => h('div', { class: 'seg' }, [['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus']].map(([v, l]) => h('button', { class: v === fmt ? 'on' : '', text: l, onclick: (e) => {
     fmt = v;
     S.settings.dlFormat = v;
     saveSettings();
     e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
   } })));
-  const whole = h('input', { type: 'checkbox', checked: S.settings.dlWhole !== false, onchange: (e) => {
-    S.settings.dlWhole = e.target.checked;
-    saveSettings();
-  } });
-  const dirLabel = h('span', { class: 'path', text: S.settings.dlDir });
-  const bar = h('div', { class: 'progress hidden' }, h('i'));
-  const status = h('div', { class: 'dl-status' });
-  const log = h('pre', { class: 'error-text hidden' });
-  const start = h('button', { class: 'btn primary', text: t('dlStart') });
-  const closeBtn = h('button', { class: 'btn', text: t('close') });
-  let running = false;
-  const off = api.onDownload((s) => {
-    bar.classList.remove('hidden');
-    if (s.phase === 'setup') status.textContent = t('dlSetup');
-    else if (s.phase === 'update') status.textContent = t('dlUpdate');
-    else if (s.phase === 'download') {
-      bar.firstChild.style.width = `${Math.round(s.ratio * 1000) / 10}%`;
-      status.textContent = s.count > 1 ? t('dlProgressN', { i: s.index, n: s.count, title: s.title }) : t('dlProgress', { title: s.title });
-    }
-  });
-  const go = async () => {
-    const link = url.value.trim();
-    if (!/^https?:\/\//i.test(link)) {
-      url.focus();
-      status.textContent = t('dlNeedLink');
-      return;
-    }
-    running = true;
-    start.disabled = true;
-    closeBtn.textContent = t('cancel');
+  const folderRow = () => {
+    const label = h('span', { class: 'path', text: S.settings.dlDir });
+    return h('div', { class: 'folder-row' }, icon('folder', 16), label, h('button', { class: 'btn small', text: t('browse'), onclick: async () => {
+      const d = await api.pickFolder({ title: t('downloadFolder'), current: S.settings.dlDir });
+      if (!d) return;
+      S.settings.dlDir = d;
+      label.textContent = d;
+      saveSettings();
+    } }));
+  };
+
+  // ---- Trefferliste (Suche und Spotify-Links)
+  const fetchItems = async (items, playlist = '') => {
+    if (!items.length || running) return;
+    setBusy(true);
     log.classList.add('hidden');
     bar.classList.remove('hidden');
     bar.firstChild.style.width = '0%';
     status.textContent = t('dlStarting');
-    const r = await api.download({ url: link, format: fmt, wholeList: whole.checked, dir: S.settings.dlDir });
-    running = false;
-    start.disabled = false;
-    closeBtn.textContent = t('close');
+    const r = await api.fetchItems({ items, format: fmt, dir: S.settings.dlDir, playlist });
+    setBusy(false);
     if (r.ok) {
       bar.firstChild.style.width = '100%';
-      status.textContent = t('dlDone', { n: r.files.length });
-      url.value = '';
-    } else {
-      bar.classList.add('hidden');
-      status.textContent = t('dlFailed');
-      log.textContent = [r.error, r.log].filter(Boolean).join('\n\n').slice(-4000);
-      log.classList.remove('hidden');
-    }
+      status.textContent = r.failed && r.failed.length ? t('getSomeFailed', { n: r.files.length, f: r.failed.length }) : t('dlDone', { n: r.files.length });
+    } else if (r.cancelled) fail(t('dlCancelled'));
+    else fail(t('dlFailed'), r.error || (r.failed || []).join('\n'));
   };
-  start.onclick = go;
-  url.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (!running) go();
-    }
-  });
-  const body = h('div', { class: 'dl no-enter' },
-    h('label', { class: 'field' }, h('span', { text: t('dlLink') }), url),
-    h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('format') }), fmtSeg, h('div', { class: 'spacer' }), h('label', { class: 'check' }, whole, t('dlWhole'))),
-    h('div', { class: 'folder-row' }, icon('folder', 16), dirLabel, h('button', { class: 'btn small', text: t('browse'), onclick: async () => {
-      const d = await api.pickFolder({ title: t('downloadFolder'), current: S.settings.dlDir });
-      if (!d) return;
-      S.settings.dlDir = d;
-      dirLabel.textContent = d;
+  const resultList = (items, { playlist = '' } = {}) => {
+    rowEls.length = 0;
+    const list = h('div', { class: 'get-results' }, items.map((it, i) => {
+      const row = h('div', { class: 'get-row' },
+        h('div', { class: 'get-cover' }, it.cover ? h('img', { src: it.cover, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph', html: svg('note', 18) })),
+        h('div', { class: 'tt' }, h('span', { class: 'name', text: it.title }), h('span', { class: 'sub', text: [it.artist, it.album].filter(Boolean).join(' · ') })),
+        h('span', { class: 'time', text: it.duration ? fmtTime(it.duration) : '' }),
+        h('button', { class: 'icon-btn get-dl need-idle', title: t('dlStart'), html: svg('download', 16), onclick: () => fetchItems([it]) }));
+      rowEls[i] = row;
+      return row;
+    }));
+    const all = items.length > 1 ? h('button', { class: 'btn small need-idle', onclick: () => fetchItems(items, playlist) }, icon('download', 14), t('getAll', { n: items.length })) : null;
+    return h('div', {}, all ? h('div', { class: 'get-all' }, h('span', { class: 'sub', text: playlist || t('getResults', { n: items.length }) }), all) : null, list);
+  };
+
+  // ---- Reiter: Suchen
+  const searchPane = () => {
+    const input = h('input', { class: 'input', placeholder: t('getSearchPh'), spellcheck: 'false', type: 'search' });
+    const out = h('div', { class: 'get-out' });
+    const srcSeg = h('div', { class: 'seg' }, [['youtube', 'YouTube'], ['spotify', 'Spotify']].map(([v, l]) => h('button', { class: v === source ? 'on' : '', text: l, onclick: (e) => {
+      source = v;
+      S.settings.getSource = v;
       saveSettings();
-    } })),
-    h('p', { class: 'hint', text: t('dlNote') }),
-    bar, status, log);
-  await dialog({ title: t('downloadLink'), body, wide: true, onOpen: (card, close) => {
-    const row = h('div', { class: 'dialog-buttons' }, closeBtn, start);
+      e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+      showKeyHint();
+      if (input.value.trim()) go();
+    } })));
+    const keyBox = h('div', { class: 'get-key hidden' });
+    const showKeyHint = () => {
+      const need = source === 'spotify' && !(S.settings.spotifyId && S.settings.spotifySecret);
+      keyBox.classList.toggle('hidden', !need);
+      if (!need) return;
+      const id = h('input', { class: 'input', placeholder: 'Client ID', spellcheck: 'false', value: S.settings.spotifyId || '' });
+      const sec = h('input', { class: 'input', placeholder: 'Client Secret', spellcheck: 'false', type: 'password', value: S.settings.spotifySecret || '' });
+      keyBox.replaceChildren(
+        h('p', { class: 'hint', text: t('spotifyKeyHint') }),
+        h('a', { class: 'link', text: 'developer.spotify.com/dashboard', onclick: () => api.openExternal('https://developer.spotify.com/dashboard') }),
+        h('div', { class: 'two' }, id, sec),
+        h('button', { class: 'btn small', text: t('save'), onclick: () => {
+          S.settings.spotifyId = id.value.trim();
+          S.settings.spotifySecret = sec.value.trim();
+          saveSettings(true);
+          showKeyHint();
+          if (input.value.trim()) go();
+        } }));
+    };
+    const go = async () => {
+      const q = input.value.trim();
+      if (!q || running) return;
+      if (source === 'spotify' && !(S.settings.spotifyId && S.settings.spotifySecret)) return showKeyHint();
+      out.replaceChildren(h('p', { class: 'hint', text: t('getSearching') }));
+      log.classList.add('hidden');
+      const r = await api.search(q, source);
+      if (!r.ok) {
+        out.replaceChildren(h('p', { class: 'hint', text: r.error === 'spotifyKey' ? t('spotifyKeyBad') : t('getSearchFailed') }));
+        if (r.error === 'spotifyKey') {
+          S.settings.spotifySecret = '';
+          showKeyHint();
+        } else if (r.error) log.textContent = r.error, log.classList.remove('hidden');
+        return;
+      }
+      results = r.items;
+      out.replaceChildren(results.length ? resultList(results) : h('p', { class: 'hint', text: t('noResults') }));
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        go();
+      }
+    });
+    setTimeout(() => input.focus(), 0);
+    showKeyHint();
+    return h('div', {},
+      h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary need-idle', text: t('search'), onclick: go })),
+      h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('getSource') }), srcSeg, h('div', { class: 'spacer' }), h('span', { class: 'lbl', text: t('format') }), fmtSeg()),
+      keyBox, out);
+  };
+
+  // ---- Reiter: Link (YouTube, SoundCloud …, Spotify, direkte MP3)
+  const linkPane = () => {
+    const url = h('input', { class: 'input', placeholder: t('dlLinkPh'), value: prefill, spellcheck: 'false' });
+    const whole = h('input', { type: 'checkbox', checked: S.settings.dlWhole !== false, onchange: (e) => {
+      S.settings.dlWhole = e.target.checked;
+      saveSettings();
+    } });
+    const out = h('div', { class: 'get-out' });
+    const go = async () => {
+      const link = url.value.trim();
+      if (!/^https?:\/\//i.test(link)) {
+        url.focus();
+        status.textContent = t('dlNeedLink');
+        return;
+      }
+      if (running) return;
+      log.classList.add('hidden');
+      status.textContent = t('getChecking');
+      const kind = await api.resolveLink(link);
+      if (!kind.ok) return fail(t('dlFailed'), kind.error);
+      if (kind.kind === 'spotify') {
+        status.textContent = '';
+        listTitle = kind.title || '';
+        results = kind.items;
+        out.replaceChildren(h('p', { class: 'hint', text: t('spotifyNote') }), resultList(results, { playlist: whole.checked ? listTitle : '' }));
+        return;
+      }
+      setBusy(true);
+      bar.classList.remove('hidden');
+      bar.firstChild.style.width = '0%';
+      status.textContent = t('dlStarting');
+      const r = kind.kind === 'direct'
+        ? await api.downloadDirect({ url: link, dir: S.settings.dlDir })
+        : await api.download({ url: link, format: fmt, wholeList: whole.checked, dir: S.settings.dlDir });
+      setBusy(false);
+      if (r.ok) {
+        bar.firstChild.style.width = '100%';
+        status.textContent = t('dlDone', { n: r.files.length });
+        url.value = '';
+      } else fail(r.error === 'notAudio' ? t('getNotAudio') : t('dlFailed'), [r.error, r.log].filter(Boolean).join('\n\n'));
+    };
+    url.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        go();
+      }
+    });
+    setTimeout(() => url.focus(), 0);
+    return h('div', {},
+      h('label', { class: 'field' }, h('span', { text: t('getLinkLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary need-idle', text: t('dlStart'), onclick: go }))),
+      h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('format') }), fmtSeg(), h('div', { class: 'spacer' }), h('label', { class: 'check' }, whole, t('dlWhole'))),
+      out);
+  };
+
+  // ---- Reiter: Dateien
+  const filesPane = () => h('div', { class: 'get-files' },
+    h('div', { class: 'get-drop', html: svg('file', 34) }, h('b', { text: t('getFilesTitle') }), h('span', { text: t('getFilesText') })),
+    h('div', { class: 'w-actions' },
+      h('button', { class: 'btn primary', onclick: async () => {
+        const files = await api.openDialog({ title: t('importFiles') });
+        if (files.length) {
+          api.importPaths(files);
+          status.textContent = t('getImported', { n: files.length });
+        }
+      } }, icon('file', 16), t('importFiles')),
+      h('button', { class: 'btn', onclick: async () => {
+        const dirs = await api.openDialog({ title: t('importFolder'), folders: true });
+        if (dirs.length) {
+          api.importPaths(dirs);
+          status.textContent = t('getImportedFolder');
+        }
+      } }, icon('folder', 16), t('importFolder')),
+      h('button', { class: 'btn', onclick: () => api.addFolder() }, icon('plus', 16), t('addMusicFolder'))));
+
+  const show = (id) => {
+    tab = id;
+    S.settings.getTab = id;
+    saveSettings();
+    tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
+    status.textContent = '';
+    log.classList.add('hidden');
+    pane.replaceChildren(id === 'search' ? searchPane() : id === 'link' ? linkPane() : filesPane());
+  };
+  for (const [id, label, ic] of [['search', t('getSearch'), 'search'], ['link', t('getLink'), 'link'], ['files', t('getFiles'), 'file']]) {
+    tabs.append(h('button', { 'data-id': id, onclick: () => show(id) }, icon(ic, 14), label));
+  }
+  show(tab);
+  const body = h('div', { class: 'dl no-enter' }, tabs, pane, folderRow(), h('p', { class: 'hint', text: t('dlNote') }), bar, status, log);
+  await dialog({ title: t('getTitle'), body, wide: true, className: 'get-dialog', onOpen: (card, close) => {
     closeBtn.onclick = () => {
       if (running) api.cancelDownload();
       else close(null);
     };
-    card.append(row);
-    setTimeout(() => url.focus(), 0);
+    card.append(h('div', { class: 'dialog-buttons' }, closeBtn));
   } });
   off();
+  offItem();
   if (running) api.cancelDownload();
   dlOpen = false;
 }

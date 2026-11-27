@@ -347,7 +347,7 @@ function emptyLibrary() {
     h('div', { class: 'w-actions' },
       h('button', { class: 'btn primary big', onclick: () => api.addFolder() }, icon('folder', 18), t('addMusicFolder')),
       h('button', { class: 'btn big', onclick: () => A.importFiles() }, icon('file', 18), t('importFiles')),
-      h('button', { class: 'btn big', onclick: () => A.openDownload() }, icon('link', 18), t('downloadLink'))),
+      h('button', { class: 'btn big', onclick: () => A.openDownload() }, icon('search', 18), t('downloadLink'))),
     S.info.vidline ? h('button', { class: 'btn big vidline', onclick: () => A.importVidline() }, icon('download', 18), t('takeVidline')) : null,
     h('p', { class: 'hint', text: t('welcomeHint') }));
 }

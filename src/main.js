@@ -9,6 +9,7 @@ const path = require('path');
 const { Readable } = require('stream');
 const { Library, isAudio, extOf } = require('./library');
 const { writeTags, canEmbedCover, Downloader } = require('./tools');
+const spotify = require('./spotify');
 const { t: tr } = require('./shared/i18n');
 
 const APP_ID = 'win.mert.Tuneline';
@@ -359,7 +360,77 @@ ipcMain.handle('dl:start', async (_e, opts) => {
     return { ok: false, files: [], error: String(e.message || e) };
   }
 });
-ipcMain.handle('dl:cancel', () => dl.cancel());
+ipcMain.handle('dl:cancel', () => {
+  dlCancelled = true;
+  dl.cancel();
+});
+
+// ---------------------------------------------------------------- IPC: Musik holen (Suche, Spotify, direkte Links)
+let dlCancelled = false;
+const dlDir = (dir) => dir || path.join(app.getPath('music'), 'Tuneline');
+ipcMain.handle('get:search', async (_e, { q, source }) => {
+  try {
+    if (source === 'spotify') {
+      if (!settings.spotifyId || !settings.spotifySecret) return { ok: false, error: 'spotifyKey' };
+      return { ok: true, items: await spotify.search(net, q, settings.spotifyId, settings.spotifySecret) };
+    }
+    return { ok: true, items: await dl.search(q) };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+/** Link prüfen: Spotify wird zu einer Trefferliste, direkte Musikdateien und alles andere lädt man gleich */
+ipcMain.handle('get:resolve', async (_e, url) => {
+  try {
+    if (spotify.parseLink(url)) {
+      const r = await spotify.resolve(net, url, settings.spotifyId, settings.spotifySecret);
+      return { ok: true, kind: 'spotify', title: r.title, items: r.items };
+    }
+    return { ok: true, kind: Downloader.isDirect(url) ? 'direct' : 'ytdlp' };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+/** Treffer nacheinander laden; fertige Songs landen gleich in der Bibliothek */
+ipcMain.handle('get:fetch', async (_e, { items, format, dir, playlist }) => {
+  if (dl.running()) return { ok: false, error: 'busy' };
+  dlCancelled = false;
+  const files = [];
+  const failed = [];
+  let list = null;
+  if (playlist && items.length > 1) {
+    const old = lib.playlists.find((p) => p.name === playlist);
+    list = old ? old.id : lib.createPlaylist(playlist);
+  }
+  for (let i = 0; i < items.length && !dlCancelled; i++) {
+    const it = items[i];
+    send('get:item', { index: i, state: 'running' });
+    try {
+      const r = await dl.downloadOne(it, { format, dir: dlDir(dir) }, (st) => send('dl:status', { ...st, index: i + 1, count: items.length, title: it.title }));
+      if (r.ok && r.files.length) {
+        files.push(...r.files);
+        lib.import(r.files, list);
+        send('get:item', { index: i, state: 'done' });
+      } else {
+        failed.push(it.title);
+        send('get:item', { index: i, state: 'error', error: r.error });
+      }
+    } catch (e) {
+      failed.push(it.title);
+      send('get:item', { index: i, state: 'error', error: String(e.message || e) });
+    }
+  }
+  return { ok: files.length > 0, files, failed, cancelled: dlCancelled };
+});
+ipcMain.handle('get:direct', async (_e, { url, dir }) => {
+  try {
+    const r = await dl.downloadDirect(url, dlDir(dir), (st) => send('dl:status', st));
+    if (r.ok) lib.import(r.files);
+    return r;
+  } catch (e) {
+    return { ok: false, files: [], error: String(e.message || e) };
+  }
+});
 ipcMain.handle('dl:default-dir', () => path.join(app.getPath('music'), 'Tuneline'));
 
 // ---------------------------------------------------------------- Updates (wie bei Picline und Convertline)

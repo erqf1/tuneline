@@ -1,7 +1,7 @@
 {
   "name": "tuneline",
   "productName": "Tuneline",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Deine Musik: Bibliothek, Playlists, Equalizer und Downloads per Link.",
   "main": "src/main.js",
   "private": true,

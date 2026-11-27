@@ -75,8 +75,10 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     await js('__tl.S.settings.eq = { on: true, preset: "bass", gains: [6,5,4,2,0,0,0,0,0,0] }; void __tl.D.openEq()');
     await shot('eq');
     await closeDialog();
-    await js('void __tl.actions.openDownload()');
-    await js('document.querySelector(".dl input.input").value = "https://www.youtube.com/playlist?list=…"');
+    // neutraler Ordner: auf der Website soll kein echter Benutzerpfad stehen
+    await js('__tl.S.settings.dlDir = __tl.S.info.platform === "win32" ? "C:\\\\Users\\\\Du\\\\Music\\\\Tuneline" : "~/Music/Tuneline"; __tl.S.settings.getTab = "search"; __tl.S.settings.getSource = "youtube"; void __tl.actions.openDownload()');
+    await sleep(300);
+    await js('document.querySelector(".get-search input").value = "Lumen Kollektiv Nachtfahrt"');
     await shot('download');
     await closeDialog();
     await js(`void __tl.D.editTags(${JSON.stringify(tracks[1])})`);

@@ -143,7 +143,19 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     await sleep(200);
     check('Warteschlange rechts', await js('!document.querySelector("#queue").classList.contains("hidden") && document.querySelectorAll(".q-item").length >= 3'));
     await shot('04-warteschlange');
+    // Song aus „Als Nächstes“ anklicken: rückt nach vorn, nichts wird übersprungen
+    const qBefore = await js('__tl.P.queue.slice()');
+    const posBefore = await js('__tl.P.pos');
+    const lastIdx = qBefore.length - 1;
+    await js(`document.querySelectorAll('.q-item')[${lastIdx - posBefore}].click()`);
+    await sleep(300);
+    const qAfter = await js('__tl.P.queue.slice()');
+    check('Klick in der Warteschlange spielt den Song', await js(`__tl.P.path === ${JSON.stringify(qBefore[lastIdx])}`));
+    check('Die Songs davor bleiben in der Warteschlange', qAfter.length === qBefore.length && JSON.stringify(qAfter.slice(posBefore + 2)) === JSON.stringify(qBefore.slice(posBefore + 1, lastIdx)));
     await js('__tl.toggleQueue()');
+    await js('__tl.P.jump(__tl.P.queue.indexOf(' + JSON.stringify(cur) + '))');
+    await sleep(200);
+    await js('__tl.P.move([__tl.P.queue.lastIndexOf(' + JSON.stringify(solo) + ')], 0)');
     await js('__tl.P.setShuffle(true)');
     check('Mischen: laufender Song bleibt vorn', await js(`__tl.P.path === ${JSON.stringify(cur)} && __tl.P.pos === 0`));
     await js('__tl.P.setShuffle(false)');
@@ -176,7 +188,14 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     check('Schlaf-Timer hält an', await js('!__tl.P.playing && __tl.P.sleepAt === 0'));
 
     // ---- Jetzt läuft
-    await js('__tl.P.resume(); __tl.N.open()');
+    await js('__tl.P.resume(); document.querySelector("#bar .bar-text").click()');
+    await sleep(500);
+    check('Klick auf die Leiste öffnet Jetzt läuft', await js('!!document.querySelector("#now")'));
+    check('Schließen-Knopf unten rechts', await js('(() => { const b = document.querySelector("#now .now-close").getBoundingClientRect(); return b.right > innerWidth - 80 && b.bottom > innerHeight - 200; })()'));
+    await js('document.querySelector("#bar .bar-text").click()');
+    await sleep(300);
+    check('Nochmal klicken schließt', await js('!document.querySelector("#now")'));
+    await js('__tl.N.open()');
     await sleep(900);
     check('Jetzt läuft öffnet', await js('!!document.querySelector("#now .now-cover img")'));
     await shot('05-jetzt-laeuft');
@@ -266,6 +285,19 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     await sleep(300);
     check('Equalizer-Dialog', await js('document.querySelectorAll(".eq-band").length === 10'));
     await shot('10-equalizer');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    await js('void __tl.D.openDownload()');
+    await sleep(300);
+    check('Musik holen: drei Reiter', await js('document.querySelectorAll(".get-tabs button").length === 3'));
+    await js('document.querySelector(".get-tabs button[data-id=files]").click()');
+    await sleep(100);
+    check('Musik holen: Dateien importieren', await js('!!document.querySelector(".get-files")'));
+    await js('document.querySelector(".get-tabs button[data-id=search]").click()');
+    await sleep(100);
+    await js('document.querySelectorAll(".get-pane .seg button")[1].click()');
+    await sleep(100);
+    check('Spotify ohne Schlüssel zeigt die Anleitung', await js('!document.querySelector(".get-key").classList.contains("hidden")'));
+    await shot('13-musik-holen');
     await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
     await js('void __tl.D.openSettings("library")');
     await sleep(300);

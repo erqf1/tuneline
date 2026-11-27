@@ -8,6 +8,12 @@ let raf = 0;
 let canvas = null;
 let mode = 'bars';
 let peaks = null;
+// Songtexte und Tempo kommen mit 1.2.0
+export const FEATURES_12 = false;
+let side = 'next';
+let lyricsFor = null;
+let lyrics = null; // { lines: [{ t, text }] | null, plain, state }
+let lyricIndex = -1;
 
 export function setActions(a) {
   A = a;
@@ -17,11 +23,13 @@ export const isOpen = () => !!$('#now');
 export function open() {
   if (isOpen()) return;
   mode = S.settings.visual || 'bars';
+  side = FEATURES_12 ? S.settings.nowSide || 'next' : 'next';
+  const tab = (id, label) => h('button', { class: id === side ? 'on' : '', text: label, 'data-side': id, onclick: () => setSide(id) });
   const root = h('div', { id: 'now', tabindex: '-1' },
     h('div', { class: 'now-bg' }),
     h('div', { class: 'now-top' },
-      h('button', { class: 'icon-btn', title: `${t('close')} (Esc)`, onclick: close }, icon('collapse', 20)),
       h('div', { class: 'spacer' }),
+      FEATURES_12 ? h('button', { class: 'icon-btn tempo-btn', title: t('tempo'), onclick: (e) => A.tempoMenu(e) }, icon('wave', 18)) : null,
       h('div', { class: 'seg vis-seg' }, [['bars', t('visBars')], ['wave', t('visWave')], ['ring', t('visRing')], ['off', t('visOff')]].map(([v, l]) => h('button', { class: v === mode ? 'on' : '', text: l, onclick: (e) => {
         mode = v;
         S.settings.visual = v;
@@ -33,12 +41,25 @@ export function open() {
         h('div', { class: 'now-cover' }),
         h('div', { class: 'now-title' }),
         h('div', { class: 'now-artist' })),
-      h('div', { class: 'now-right' }, h('h3', { text: t('upNext') }), h('div', { class: 'now-next' }))),
-    canvas = h('canvas', { class: 'now-vis' }));
+      h('div', { class: 'now-right' },
+        FEATURES_12 ? h('div', { class: 'seg side-seg' }, tab('next', t('upNext')), tab('lyrics', t('lyrics'))) : h('h3', { text: t('upNext') }),
+        h('div', { class: 'now-next' }),
+        h('div', { class: 'now-lyrics' }))),
+    canvas = h('canvas', { class: 'now-vis' }),
+    h('button', { class: 'now-close', title: `${t('close')} (Esc)`, onclick: close }, icon('collapse', 18)));
   document.body.append(root);
   root.focus();
   update();
   loop();
+}
+function setSide(id) {
+  side = id;
+  S.settings.nowSide = id;
+  A.saveSettings();
+  const root = $('#now');
+  if (!root) return;
+  root.querySelectorAll('.side-seg button').forEach((b) => b.classList.toggle('on', b.dataset.side === id));
+  update();
 }
 export function close() {
   cancelAnimationFrame(raf);
@@ -71,22 +92,80 @@ export function update() {
     A.open('album', albumKey(s));
   } }));
   const next = $('.now-next', root);
+  const lyr = $('.now-lyrics', root);
+  next.classList.toggle('hidden', side !== 'next');
+  lyr.classList.toggle('hidden', side !== 'lyrics');
   const q = S.player.queue;
-  const upcoming = q.slice(S.player.pos + 1, S.player.pos + 9);
+  const upcoming = q.slice(S.player.pos + 1, S.player.pos + 13);
   next.replaceChildren(...upcoming.map((path, i) => {
     const x = songOf(path);
-    return h('button', { class: 'next-item', onclick: () => S.player.jump(S.player.pos + 1 + i) },
+    return h('button', { class: 'next-item', onclick: () => S.player.playUpcoming(S.player.pos + 1 + i) },
       h('span', { class: 'n', text: i + 1 }),
       h('span', { class: 'tt' }, h('span', { class: 'name', text: titleOf(x, path) }), h('span', { class: 'sub', text: artistOf(x) })),
       h('span', { class: 'time', text: x && x.duration ? fmtTime(x.duration) : '' }));
   }));
   if (!upcoming.length) next.append(h('div', { class: 'hint', text: S.player.repeat === 'all' ? t('repeatAllNote') : t('queueEnd') }));
+  if (side === 'lyrics') loadLyrics(p, s);
+}
+
+// ---------------------------------------------------------------- Songtexte (LRCLIB, im Hauptprozess zwischengespeichert)
+async function loadLyrics(p, s) {
+  const lyr = $('#now .now-lyrics');
+  if (!lyr) return;
+  if (lyricsFor === p && lyrics) return renderLyrics();
+  lyricsFor = p;
+  lyrics = { state: 'loading' };
+  lyricIndex = -1;
+  renderLyrics();
+  if (!p) return;
+  const r = await window.api.lyrics({ path: p, title: titleOf(s, p), artist: (s && s.artist) || '', album: (s && s.album) || '', duration: (s && s.duration) || 0 });
+  if (lyricsFor !== p) return;
+  lyrics = { state: r && (r.synced || r.plain) ? 'ok' : 'none', lines: r && r.synced ? parseLrc(r.synced) : null, plain: r && r.plain };
+  renderLyrics();
+}
+function parseLrc(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const tags = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    const words = line.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of tags) out.push({ t: Number(m[1]) * 60 + Number(m[2]), text: words });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+function renderLyrics() {
+  const lyr = $('#now .now-lyrics');
+  if (!lyr) return;
+  if (!lyrics || lyrics.state === 'loading') return lyr.replaceChildren(h('div', { class: 'hint', text: t('lyricsLoading') }));
+  if (lyrics.state === 'none') return lyr.replaceChildren(h('div', { class: 'hint', text: t('lyricsNone') }));
+  if (lyrics.lines && lyrics.lines.length) {
+    lyr.replaceChildren(...lyrics.lines.map((l, i) => h('div', { class: 'lyr-line', 'data-i': i, text: l.text || '♪', onclick: () => S.player.seek(l.t) })));
+    lyricIndex = -1;
+    syncLyrics();
+  } else lyr.replaceChildren(h('div', { class: 'lyr-plain', text: lyrics.plain || '' }));
+}
+export function syncLyrics() {
+  if (side !== 'lyrics' || !lyrics || !lyrics.lines) return;
+  const tNow = S.player.time + 0.25;
+  let i = -1;
+  for (let k = 0; k < lyrics.lines.length; k++) if (lyrics.lines[k].t <= tNow) i = k; else break;
+  if (i === lyricIndex) return;
+  lyricIndex = i;
+  const lyr = $('#now .now-lyrics');
+  if (!lyr) return;
+  lyr.querySelectorAll('.lyr-line').forEach((el) => {
+    const k = Number(el.dataset.i);
+    el.classList.toggle('on', k === i);
+    el.classList.toggle('past', k < i);
+  });
+  const cur = lyr.querySelector('.lyr-line.on');
+  if (cur) lyr.scrollTo({ top: cur.offsetTop - lyr.clientHeight * 0.38, behavior: 'smooth' });
 }
 
 // ---------------------------------------------------------------- Visualizer
 function loop() {
   raf = requestAnimationFrame(loop);
   if (!canvas) return;
+  syncLyrics();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = canvas.clientWidth, hgt = canvas.clientHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hgt * dpr)) {

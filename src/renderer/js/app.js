@@ -201,7 +201,7 @@ function renderSide() {
     h('div', { class: 'nav-group lists' }, lists.length ? lists : h('p', { class: 'hint pad-s', text: t('noPlaylists') })),
     busy || '',
     h('div', { class: 'side-foot' },
-      h('button', { class: 'nav', onclick: () => D.openDownload() }, icon('link', 18), h('span', { text: t('downloadLink') })),
+      h('button', { class: 'nav', onclick: () => D.openDownload() }, icon('download', 18), h('span', { text: t('downloadLink') })),
       h('button', { class: 'nav', onclick: (e) => {
         const r = e.currentTarget.getBoundingClientRect();
         showMenu([
@@ -275,7 +275,9 @@ function renderQueue() {
   const up = P.queue.slice(P.pos + 1);
   const item = (path, idx, now = false) => {
     const x = songOf(path);
-    const el = h('div', { class: `q-item ${now ? 'now' : ''}`, draggable: now ? 'false' : 'true', ondblclick: () => P.jump(idx) },
+    const el = h('div', { class: `q-item ${now ? 'now' : ''}`, draggable: now ? 'false' : 'true', onclick: (e) => {
+      if (!now && !e.target.closest('button')) P.playUpcoming(idx);
+    } },
       V.coverEl(x || path, 38),
       h('span', { class: 'tt' }, h('span', { class: 'name', text: titleOf(x, path) }), h('span', { class: 'sub', text: artistOf(x) })),
       now ? null : h('button', { class: 'icon-btn small', title: t('remove'), html: svg('close', 14), onclick: () => P.removeAt([idx]) }));
@@ -297,7 +299,7 @@ function renderQueue() {
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         showMenu([
-          { label: t('play'), run: () => P.jump(idx) },
+          { label: t('play'), run: () => P.playUpcoming(idx) },
           { label: t('removeFromQueue'), run: () => P.removeAt([idx]) },
           { label: t('addToPlaylist'), submenu: () => playlistMenu([path]) },
         ], e.clientX, e.clientY);
@@ -343,7 +345,7 @@ function buildBar() {
   });
   $('#bar').replaceChildren(
     h('div', { class: 'bar-left' },
-      h('button', { id: 'bar-cover', class: 'bar-cover', title: `${t('nowPlaying')} (N)`, onclick: () => (N.isOpen() ? N.close() : N.open()) }),
+      h('div', { id: 'bar-cover', class: 'bar-cover', title: `${t('nowPlaying')} (N)` }),
       h('div', { class: 'bar-text' }, h('div', { id: 'bar-title', class: 'name' }), h('div', { id: 'bar-artist', class: 'sub' })),
       h('button', { id: 'bar-like', class: 'like', title: `${t('like')} (L)`, onclick: () => {
         const s = songOf(P.path);
@@ -364,6 +366,12 @@ function buildBar() {
       h('button', { id: 'b-mute', class: 'icon-btn', title: `${t('mute')} (M)`, onclick: () => P.toggleMute() }),
       vol,
       h('button', { class: 'icon-btn', title: `${t('nowPlaying')} (N)`, onclick: () => (N.isOpen() ? N.close() : N.open()) }, icon('expand', 17))));
+  // Klick auf eine freie Stelle der Leiste: Jetzt läuft auf/zu (wie der Knopf rechts)
+  $('#bar').addEventListener('click', (e) => {
+    if (e.target.closest('button, input, a, select')) return;
+    if (N.isOpen()) N.close();
+    else if (P.path) N.open();
+  });
   updateBar();
   updateTrack();
 }

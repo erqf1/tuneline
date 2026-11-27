@@ -58,6 +58,11 @@ contextBridge.exposeInMainWorld('api', {
   cancelDownload: () => invoke('dl:cancel'),
   defaultDownloadDir: () => invoke('dl:default-dir'),
   onDownload: (cb) => on('dl:status', cb),
+  search: (q, source) => invoke('get:search', { q, source }),
+  resolveLink: (url) => invoke('get:resolve', url),
+  fetchItems: (opts) => invoke('get:fetch', opts),
+  downloadDirect: (opts) => invoke('get:direct', opts),
+  onFetchItem: (cb) => on('get:item', cb),
 
   openExternal: (url) => invoke('shell:open-external', url),
   reveal: (p) => invoke('shell:reveal', p),

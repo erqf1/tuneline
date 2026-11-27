@@ -38,6 +38,8 @@ export class Player extends EventTarget {
     this.crossfade = 0;     // Sekunden
     this.counted = false;   // dieser Durchlauf schon als „gehört“ gezählt
     this.sleepAt = 0;       // Zeitpunkt (ms) oder -1 = nach diesem Song
+    this.rate = 1;          // Tempo
+    this.effect = 'none';   // none | nightcore | slowed
     this.decks = [this.makeDeck(), this.makeDeck()];
     this.cur = 0;           // aktives Deck
     this.fading = false;
@@ -102,6 +104,14 @@ export class Player extends EventTarget {
       node.connect(b);
       node = b;
     }
+    // Hall für Slowed + Reverb: eigener Zweig, der dazugemischt wird
+    this.revIn = ctx.createGain();
+    this.reverb = ctx.createConvolver();
+    this.reverb.buffer = this.impulse(ctx, 3.2);
+    this.revWet = ctx.createGain();
+    this.revWet.gain.value = 0;
+    node.connect(this.revIn);
+    this.revIn.connect(this.reverb).connect(this.revWet).connect(this.master);
     this.eqOut = node;
     this.wire();
     this.master.connect(this.analyser);
@@ -114,6 +124,34 @@ export class Player extends EventTarget {
     }
     this.applyEq();
     this.applyVolume();
+  }
+  /** Hall-Antwort: Rauschen, das abklingt (kein Bild, keine Datei nötig) */
+  impulse(ctx, secs) {
+    const len = Math.floor(ctx.sampleRate * secs);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+    }
+    return buf;
+  }
+  /** Tempo und Effekt: Nightcore = schneller und höher, Slowed = langsamer, tiefer, mit Hall */
+  setTempo(rate, effect) {
+    this.rate = Math.max(0.5, Math.min(2, rate || 1));
+    this.effect = effect || 'none';
+    this.applyRate();
+    this.emit('state');
+  }
+  effectiveRate() {
+    return this.effect === 'nightcore' ? 1.25 : this.effect === 'slowed' ? 0.82 : this.rate;
+  }
+  applyRate() {
+    const r = this.effectiveRate();
+    for (const d of this.decks) {
+      d.el.preservesPitch = this.effect === 'none';
+      d.el.playbackRate = r;
+    }
+    if (this.ctx) this.revWet.gain.setTargetAtTime(this.effect === 'slowed' ? 0.45 : 0, this.ctx.currentTime, 0.1);
   }
   /** Lautstärke-Ausgleich: Kompressor zwischen Equalizer und Lautstärke - oder direkt durch */
   wire() {
@@ -217,6 +255,7 @@ export class Player extends EventTarget {
       if (d.el.readyState >= 1) seek();
       else d.el.addEventListener('loadedmetadata', seek);
     }
+    this.applyRate();
     if (autoplay) this.resume();
     this.emit('track');
     this.emit('state');
@@ -295,17 +334,27 @@ export class Player extends EventTarget {
     this.load(true);
     this.emit('queue');
   }
+  /** Song aus „Als Nächstes“ jetzt spielen: er rückt nach vorn, alles andere bleibt in der Warteschlange */
+  playUpcoming(index) {
+    if (index <= this.pos || index >= this.queue.length) return this.jump(index);
+    if (index > this.pos + 1) this.move([index], this.pos + 1);
+    this.pos++;
+    this.load(true);
+    this.emit('queue');
+  }
   removeAt(indexes) {
+    // Einträge statt Pfade: gleiche Songs können mehrmals in der Warteschlange stehen
     const drop = new Set(indexes);
-    const curPath = this.path;
     const wasCurrent = drop.has(this.pos);
-    let newPos = this.pos;
-    for (const i of drop) if (i < this.pos) newPos--;
-    this.queue = this.queue.filter((_p, i) => !drop.has(i));
+    const wasPlaying = this.playing;
+    const entries = this.queue.map((p, i) => ({ p, cur: i === this.pos, i }));
+    const keep = entries.filter((e) => !drop.has(e.i));
+    this.queue = keep.map((e) => e.p);
     if (wasCurrent) {
-      this.pos = Math.min(newPos, this.queue.length - 1);
-      this.load(this.playing && this.queue.length > 0);
-    } else this.pos = this.queue.indexOf(curPath, Math.max(0, newPos - 1));
+      const after = keep.findIndex((e) => e.i > this.pos);
+      this.pos = after >= 0 ? after : keep.length - 1;
+      this.load(wasPlaying && this.queue.length > 0);
+    } else this.pos = keep.findIndex((e) => e.cur);
     this.emit('queue');
   }
   move(indexes, to) {
@@ -407,6 +456,7 @@ export class Player extends EventTarget {
     from.gain.gain.cancelScheduledValues(t);
     from.gain.gain.setValueAtTime(from.gain.gain.value, t);
     from.gain.gain.linearRampToValueAtTime(0, t + len);
+    this.applyRate();
     to.el.play().catch(() => {});
     this.counted = false;
     setTimeout(() => {
