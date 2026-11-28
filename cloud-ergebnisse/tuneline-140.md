@@ -9,7 +9,7 @@ ERGEBNIS CLOUD-SESSION tuneline-140
    - Branch: claude/compassionate-lovelace-dphosh (letzter Code-Commit d810206 + WIP-Historie, + dieser Ergebnis-Commit)
    - Kein PR (main-Push ging direkt).
    - Tag v1.4.0: NICHT gepusht (403 vom Git-Proxy). Ein Umbau des Release-Workflows, damit er Tag/Release selbst anlegt, wurde vom Sicherheitsfilter der Session abgelehnt und nicht weiterverfolgt – release.yml ist unverändert.
-   - CI: „Bot-Image (CasaOS)“ lief durch den main-Push an (Ergebnis siehe unten bei Offene Punkte). „Build & Release“ für 1.4.0 noch nicht gestartet.
+   - CI: „Bot-Image (CasaOS)“ (Run 46100305122) grün – ghcr.io/erqf1/tuneline-bot:latest für amd64+arm64 gebaut. „Build & Release“ für 1.4.0 noch nicht gestartet (wartet auf den Tag).
 
 3. Was geändert wurde
    - Abgeschnittener Text (src/renderer/style.css): Zeilenhöhe ≥ 1,3 bei allem mit overflow/line-clamp (Seitenkopf h1, Jetzt-läuft-Titel in beiden Anordnungen, Statistik, Discord), Innenabstand bei engem Zeichenabstand, Textschatten nicht mehr abgeschnitten, Seitenleiste scrollt statt „Einstellungen“ unten abzuschneiden (960×620), Regale laufen am Rand weich aus statt hart abgeschnitten, Segment-Knöpfe quetschen Text nicht mehr, Songtext-Zeilen mit Luft rechts.
@@ -32,7 +32,7 @@ ERGEBNIS CLOUD-SESSION tuneline-140
 
 5. Offene Punkte / Risiken
    - Release fehlt: Tag v1.4.0 muss von einem Rechner mit Push-Rechten gesetzt werden (siehe 6). Erst dann baut CI Windows/Mac/Linux und veröffentlicht.
-   - Bot-Image: GHCR-Paket ist nach dem ersten Bau evtl. privat → einmal auf GitHub (Packages → tuneline-bot → Package settings) auf Public stellen, sonst braucht CasaOS ein Login. Ergebnis des ersten Image-Laufs bitte prüfen: https://github.com/erqf1/tuneline/actions/workflows/bot-image.yml
+   - Bot-Image: GHCR-Paket ist nach dem ersten Bau evtl. privat → einmal auf GitHub (Packages → tuneline-bot → Package settings) auf Public stellen, sonst braucht CasaOS ein Login.
    - Bot-Token nicht gleichzeitig auf dem PC (Tuneline-Autostart) und auf CasaOS laufen lassen, sonst antworten zwei Bots.
    - YouTube kann auch zu Hause „Bist du ein Bot?“ fragen → cookies.txt in den Datenordner (PC: Tuneline-Datenordner/cookies.txt, CasaOS: /DATA/AppData/tuneline-bot/cookies.txt).
    - Sichtbare Änderungen an der Oberfläche (flacher, eckigere Knöpfe, Discord-Seite, neuer Einstellungs-Reiter) → Website-Screenshots sind veraltet.
