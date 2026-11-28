@@ -59,7 +59,7 @@ function fxState() {
   return { eq: eq.on ? (eq.gains || []).slice() : null, rate: P.rate, effect: P.effect, normalize: !!P.normalize, volume: P.volume, muted: !!P.muted };
 }
 /** Spielt der Bot mit Tuneline mit? Dann ist es hier still (Einstellung, standardmäßig an) */
-function applyRemote(st) {
+export function applyRemote(st) {
   const P = S.player;
   const online = st && st.status === 'online';
   const synced = online && (st.guilds || []).some((g) => g.session && g.session.mode === 'sync' && g.session.channelId);

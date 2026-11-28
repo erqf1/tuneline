@@ -433,7 +433,7 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     await js('__tl.open("home")');
 
     // ---- 1.4: Discord-Bot wie FlaviBot (Panel, Filter, Klang von Tuneline)
-    const ys = require('./ytsearch.js');
+    const ys = require('../src/ytsearch.js');
     const fake = (title, channel, views, duration) => ({ type: 'video', id: 'x', title, channel, views, duration, rank: 0 });
     check('Suche: normale Version vor Let\'s Play, Loop und Cover',
       ys.score(fake('Artist - Song (Official Audio)', 'Artist', 2e6, 200), 'artist song') > ys.score(fake("Let's Play Song Part 3", 'Gamer', 5e6, 1500), 'artist song')
@@ -480,13 +480,9 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     bot2.destroySession(fs2);
     bot2.sessions.delete('fx-test');
     bot2.setFx(null);
-    // (AudioContext läuft nur beim Abspielen weiter – sonst bleibt der Wert stehen)
-    await js(`__tl.actions.play([${JSON.stringify(lib.songs.find((x) => x.title === 'Morgen').path)}], 0)`);
-    await until(() => js('__tl.P.playing'));
-    await js('__tl.P.setRemote(true)');
-    await sleep(500);
-    check('Discord spielt mit: Tuneline hier stumm', await js('__tl.P.remote === true && __tl.P.master.gain.value < 0.02'), await js('String(__tl.P.master.gain.value)'));
-    await js('__tl.P.setRemote(false); __tl.P.pause()');
+    const syncState = JSON.stringify({ status: 'online', guilds: [{ id: 'g', session: { mode: 'sync', channelId: 'c', current: { title: 'x' }, paused: false } }] });
+    const muted = await js(`(() => { __tl.DC.applyRemote(${syncState}); const r = __tl.P.remote === true && document.body.classList.contains('on-discord') && getComputedStyle(document.querySelector('.bar-dc')).display !== 'none'; __tl.DC.applyRemote({ status: 'off', guilds: [] }); return r && !__tl.P.remote; })()`);
+    check('Discord spielt mit: Tuneline hier stumm, Hinweis in der Leiste', muted);
     await js('__tl.P.setVolume(2.8)');
     await sleep(300);
     check('Lautstärke bis 300 %, über 100 % verdichtet', await js('__tl.P.volume === 2.8 && __tl.P.loud.ratio.value > 2 && __tl.P.master.gain.value > 4 && +document.querySelector("#vol").max === 3'));

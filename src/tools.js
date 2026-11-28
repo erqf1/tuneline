@@ -187,8 +187,21 @@ class Downloader {
   running() {
     return !!this.proc;
   }
-  /** YouTube durchsuchen (ohne zu laden): Titel, Kanal, Länge, Vorschaubild */
+  /** YouTube durchsuchen (ohne zu laden): Titel, Kanal, Länge, Vorschaubild. Normale Song-Versionen zuerst. */
   async search(q) {
+    // schnelle eigene Suche (ca. 1 s); geht die nicht, wie bisher über yt-dlp
+    try {
+      const ys = require('./ytsearch.js');
+      const r = await ys.search(q, { fetchImpl: this.net ? (u, o) => this.net.fetch(u, o) : undefined });
+      if (r.videos.length) {
+        return r.videos.slice(0, 20).map((v) => {
+          const { artist, title } = ys.split(v);
+          return { source: 'youtube', id: v.id, title, artist, album: '', duration: v.duration || 0, cover: v.cover || '', url: v.url };
+        });
+      }
+    } catch {
+      // weiter mit yt-dlp
+    }
     await this.setup(() => {});
     const out = [];
     const { done } = run(this.bin, ['--flat-playlist', '--no-warnings', '-J', `ytsearch20:${q}`], {
@@ -219,7 +232,15 @@ class Downloader {
   async downloadOne(item, opts, onStatus) {
     if (item.source === 'spotify') {
       const q = `${item.artist} - ${item.title}`.trim();
-      const r = await this.download({ ...opts, url: `ytsearch1:${q} audio`, wholeList: false }, onStatus);
+      // beste normale Version suchen (Länge wie bei Spotify), sonst wie bisher
+      let url = `ytsearch1:${q} audio`;
+      try {
+        const v = await require('./ytsearch.js').best(q, { fetchImpl: this.net ? (u, o) => this.net.fetch(u, o) : undefined, expect: { duration: item.duration, artist: item.artist } });
+        if (v) url = v.url;
+      } catch {
+        // egal
+      }
+      const r = await this.download({ ...opts, url, wholeList: false }, onStatus);
       if (!r.ok || !r.files[0]) return r;
       let cover = null;
       if (item.cover) {

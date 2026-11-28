@@ -85,7 +85,7 @@ const shuffled = (a) => {
   return b;
 };
 const uid = () => Math.random().toString(36).slice(2, 10);
-const ys = require('./ytsearch.js');
+const ys = require('../src/ytsearch.js');
 const parseSeek = (v) => {
   const t = String(v || '').trim();
   if (/^\d+(\.\d+)?$/.test(t)) return Number(t);

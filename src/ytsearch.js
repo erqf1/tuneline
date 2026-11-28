@@ -146,10 +146,25 @@ async function related(videoId, { fetchImpl = globalThis.fetch, timeout = 5000, 
     if (!res.ok) throw new Error(`YouTube ${res.status}`);
     const json = await res.json();
     const out = [];
+    const lockups = [];
     const seen = new Set([videoId, ...exclude]);
     const visit = (o) => {
       if (Array.isArray(o)) return o.forEach(visit);
       if (!o || typeof o !== 'object') return undefined;
+      // Videos ohne Mix: Vorschläge aus der Seitenleiste (lockupViewModel)
+      const l = o.lockupViewModel;
+      if (l && l.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' && l.contentId && !seen.has(l.contentId)) {
+        seen.add(l.contentId);
+        const meta = (l.metadata && l.metadata.lockupMetadataViewModel) || {};
+        const rows = (((meta.metadata || {}).contentMetadataViewModel || {}).metadataRows || []);
+        const channel = (((rows[0] || {}).metadataParts || [])[0] || {}).text;
+        const dur = (/"text":"(\d+:\d{2}(?::\d{2})?)"/.exec(JSON.stringify(l.contentImage || {})) || [])[1];
+        const it = { type: 'video', id: l.contentId, url: `https://www.youtube.com/watch?v=${l.contentId}`, title: (meta.title && meta.title.content) || '', channel: (channel && channel.content) || '',
+          duration: parseTime(dur), views: 1e6, cover: `https://i.ytimg.com/vi/${l.contentId}/hqdefault.jpg` };
+        it.score = score(it, '');
+        if (it.duration >= 60 && it.duration <= 9 * 60 && it.score > 4) lockups.push(it);
+        return undefined;
+      }
       const r = o.playlistPanelVideoRenderer;
       if (r && r.videoId && !seen.has(r.videoId)) {
         seen.add(r.videoId);
@@ -163,7 +178,7 @@ async function related(videoId, { fetchImpl = globalThis.fetch, timeout = 5000, 
       return Object.values(o).forEach(visit);
     };
     visit(json);
-    return out;
+    return out.length ? out : lockups;
   } finally {
     if (timer) clearTimeout(timer);
   }
