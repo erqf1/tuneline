@@ -1,0 +1,36 @@
+# Tuneline-Bot für CasaOS: in CasaOS „App Store“ → „+“ → „Benutzerdefinierte App installieren“ → „Importieren“
+# und diese Datei einfügen. Danach in den App-Einstellungen DISCORD_TOKEN eintragen.
+name: tuneline-bot
+services:
+  tuneline-bot:
+    image: ghcr.io/erqf1/tuneline-bot:latest
+    container_name: tuneline-bot
+    restart: unless-stopped
+    environment:
+      DISCORD_TOKEN: ""        # Bot-Token aus dem Discord Developer Portal
+      BOT_LANG: de
+      STAY_247: "0"            # 1 = Bot bleibt im Kanal, auch wenn keiner da ist
+      TZ: Europe/Berlin
+    volumes:
+      - /DATA/AppData/tuneline-bot:/data   # yt-dlp, Cover, Songtexte, optional cookies.txt
+      - /DATA/Media/Music:/music:ro        # deine Musik (für /library und M3U-Playlists)
+    ports:
+      - "8484:8484"                        # Statusseite: http://<casaos-ip>:8484
+x-casaos:
+  architectures: [amd64, arm64]
+  main: tuneline-bot
+  category: Media
+  author: erqf1
+  developer: erqf1
+  icon: https://raw.githubusercontent.com/erqf1/tuneline/main/assets/icon.png
+  title:
+    de_DE: Tuneline-Bot
+    en_US: Tuneline Bot
+  tagline:
+    de_DE: Discord-Musik-Bot, rund um die Uhr
+    en_US: Discord music bot, around the clock
+  description:
+    de_DE: Der Discord-Bot aus Tuneline als eigener Dienst – läuft auch, wenn der PC aus ist.
+    en_US: The Tuneline Discord bot as a standalone service.
+  index: /
+  port_map: "8484"

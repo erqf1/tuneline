@@ -2,7 +2,7 @@
 
 // Tuneline - Hauptprozess: Fenster, Bibliothek, Dateien für den Player, Tags, Downloads und Updates.
 // Abspielen, Warteschlange, Equalizer und alle Ansichten leben im Renderer.
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, nativeImage, net, protocol, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, nativeImage, net, protocol, safeStorage, globalShortcut } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,6 +11,7 @@ const { Library, isAudio, extOf } = require('./library');
 const { writeTags, canEmbedCover, Downloader } = require('./tools');
 const spotify = require('./spotify');
 const { Lyrics, History, Discord, Remote } = require('./extras');
+const { CoverFinder, norm: coverNorm } = require('./covers');
 const { t: tr } = require('./shared/i18n');
 
 const APP_ID = 'win.mert.Tuneline';
@@ -40,6 +41,7 @@ let lib = null;
 let dl = null;
 let lyrics = null;
 let history = null;
+let covers = null;
 const discord = new Discord();
 let remote = null;
 let settings = {};
@@ -391,6 +393,139 @@ ipcMain.handle('tags:write', async (_e, file, tags, coverDataUrl) => {
   return r;
 });
 
+// ---------------------------------------------------------------- Globale Tastenkürzel (gehen auch im Hintergrund)
+const SHORTCUT_DEFAULTS = {
+  toggle: 'CommandOrControl+Alt+Space', next: 'CommandOrControl+Alt+Right', prev: 'CommandOrControl+Alt+Left',
+  volUp: 'CommandOrControl+Alt+Up', volDown: 'CommandOrControl+Alt+Down', mute: 'CommandOrControl+Alt+M',
+  like: 'CommandOrControl+Alt+L', shuffle: 'CommandOrControl+Alt+S', repeat: 'CommandOrControl+Alt+R',
+  now: 'CommandOrControl+Alt+N', window: 'CommandOrControl+Alt+T',
+};
+let shortcutState = {}; // Aktion -> { accel, ok, error: '' | 'taken' | 'duplicate', other }
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function runShortcut(action) {
+  if (action === 'window') {
+    if (!win) return;
+    if (win.isVisible() && !win.isMinimized() && win.isFocused()) win.minimize();
+    else showWindow();
+    return;
+  }
+  if (action === 'now') showWindow();
+  send('shortcut', action);
+}
+/** Alle Kürzel neu anmelden. register() liefert false, wenn ein anderes Programm die Kombination schon hat. */
+function applyShortcuts() {
+  globalShortcut.unregisterAll();
+  shortcutState = {};
+  const map = { ...SHORTCUT_DEFAULTS, ...(settings.shortcuts || {}) };
+  const used = new Map();
+  for (const [action, accel] of Object.entries(map)) {
+    if (!SHORTCUT_DEFAULTS[action]) continue;
+    if (!accel || settings.globalKeys === false) {
+      shortcutState[action] = { accel: accel || '', ok: !accel, error: '' };
+      continue;
+    }
+    if (used.has(accel)) {
+      shortcutState[action] = { accel, ok: false, error: 'duplicate', other: used.get(accel) };
+      continue;
+    }
+    used.set(accel, action);
+    let ok = false;
+    try {
+      ok = globalShortcut.register(accel, () => runShortcut(action));
+    } catch {
+      ok = false;
+    }
+    shortcutState[action] = { accel, ok, error: ok ? '' : 'taken' };
+  }
+  return shortcutState;
+}
+ipcMain.handle('shortcuts:get', () => ({ defaults: SHORTCUT_DEFAULTS, state: shortcutState }));
+ipcMain.handle('shortcuts:apply', () => applyShortcuts());
+
+// ---------------------------------------------------------------- IPC: Cover suchen (iTunes, Deezer, MusicBrainz)
+const tagsOf = (x) => ({ title: x.title, artist: x.artist, album: x.album, albumArtist: x.albumArtist, year: x.year || '', track: x.track || '', genre: x.genre });
+/** Cover übernehmen: in die Bibliothek und auf Wunsch in die Dateien (Ton wird nur kopiert) */
+async function applyCover(paths, src, writeFile) {
+  const buf = Buffer.isBuffer(src) ? src : await covers.download(src);
+  let img = nativeImage.createFromBuffer(buf);
+  if (img.isEmpty()) return { ok: false, error: 'image' };
+  const name = lib.setCover(paths, buf);
+  let written = 0;
+  let failed = 0;
+  if (writeFile) {
+    const { width, height } = img.getSize();
+    if (Math.max(width, height) > 1400) img = img.resize(width >= height ? { width: 1400, quality: 'best' } : { height: 1400, quality: 'best' });
+    const tmp = path.join(os.tmpdir(), `tuneline-cover-${process.pid}-${Date.now()}.jpg`);
+    fs.writeFileSync(tmp, img.toJPEG(92));
+    for (const p of paths) {
+      const x = lib.find(p);
+      if (!x || !canEmbedCover(p)) continue;
+      const r = await writeTags(p, tagsOf(x), tmp);
+      if (r.ok) {
+        written++;
+        lib.refresh(p);
+      } else failed++;
+    }
+    fs.promises.unlink(tmp).catch(() => {});
+  }
+  return { ok: true, cover: name, written, failed };
+}
+let coverBusy = false;
+/** Fehlende Cover suchen; nimmt nur sichere Treffer (Interpret und Album passen genau) */
+async function findMissingCovers(onlyPaths = null, opts = {}) {
+  if (coverBusy) return { ok: false, error: 'busy' };
+  coverBusy = true;
+  try {
+    const only = onlyPaths ? new Set(onlyPaths) : null;
+    const groups = new Map();
+    for (const x of lib.songs) {
+      if (x.cover || x.missing || !x.album || (only && !only.has(x.path))) continue;
+      const artist = x.albumArtist || x.artist || '';
+      const key = `${coverNorm(artist)}|${coverNorm(x.album)}`;
+      if (!groups.has(key)) groups.set(key, { artist, album: x.album, paths: [] });
+      groups.get(key).paths.push(x.path);
+    }
+    const list = [...groups.values()];
+    let done = 0;
+    let found = 0;
+    send('cover:progress', { done, total: list.length, found });
+    for (const g of list) {
+      try {
+        const r = await covers.search({ artist: g.artist, album: g.album }, opts);
+        const pick = r.items.find((x) => x.sure);
+        if (pick && (await applyCover(g.paths, pick.url, !!settings.coverWrite)).ok) found++;
+      } catch {
+        // offline oder Quelle kaputt – nächstes Album
+      }
+      done++;
+      send('cover:progress', { done, total: list.length, found });
+    }
+    return { ok: true, total: list.length, found };
+  } finally {
+    coverBusy = false;
+  }
+}
+ipcMain.handle('cover:search', async (_e, info) => {
+  try {
+    return { ok: true, ...(await covers.search(info || {})) };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e), items: [] };
+  }
+});
+ipcMain.handle('cover:apply', async (_e, { paths, url, writeFile }) => {
+  try {
+    return await applyCover(paths || [], url, !!writeFile);
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+ipcMain.handle('cover:find-missing', () => findMissingCovers());
+
 // ---------------------------------------------------------------- IPC: Downloads
 ipcMain.handle('dl:start', async (_e, opts) => {
   if (dl.running()) return { ok: false, error: 'busy' };
@@ -450,6 +585,10 @@ function getBot() {
     },
     lang: () => settings.language,
     tuneline: (c) => send('remote:command', { c }),
+    fetch: (u, o) => net.fetch(u, o),
+    lyrics: (info) => lyrics.get(info),
+    // optional: cookies.txt im Datenordner, falls YouTube „Bist du ein Bot?“ fragt
+    cookies: () => userFile('cookies.txt'),
   });
   return bot;
 }
@@ -668,9 +807,30 @@ app.whenReady().then(() => {
   dl = new Downloader(path.join(app.getPath('userData'), 'tools'), net);
   lyrics = new Lyrics(path.join(app.getPath('userData'), 'lyrics'), (u, o) => net.fetch(u, o));
   history = new History(path.join(app.getPath('userData'), 'history.json'));
+  covers = new CoverFinder((u, o) => net.fetch(u, o));
+  // Neue Songs ohne Cover: kurz sammeln, dann sicher passende Cover suchen (Einstellung, standardmäßig an)
+  let autoCover = [];
+  let autoTimer = null;
+  lib.on('added-nocover', (x) => {
+    if (selfTest || settings.coverAuto === false || !x.album) return;
+    autoCover.push(x.path);
+    clearTimeout(autoTimer);
+    const flush = () => {
+      // Einlesen läuft noch: später nochmal
+      if (lib.total || coverBusy) {
+        autoTimer = setTimeout(flush, 4000);
+        return;
+      }
+      const paths = autoCover;
+      autoCover = [];
+      findMissingCovers(paths).catch(() => {});
+    };
+    autoTimer = setTimeout(flush, 4000);
+  });
   setupProtocol();
   buildMenu();
   createWindow();
+  applyShortcuts();
   setupAutoUpdate();
   if (!selfTest) {
     // neue Dateien in beobachteten Ordnern, fehlende markieren - erst, wenn das Fenster steht
@@ -681,9 +841,10 @@ app.whenReady().then(() => {
     }, 1500);
   }
   if (!selfTest && settings.botAuto && botToken()) setTimeout(() => getBot().start(botToken()), 2500);
-  if (selfTest) require(path.join(__dirname, '..', 'tools', testArg === '--siteshots' ? 'siteshots.js' : 'selftest.js'))(win, selfTest, { lib, dl, app, getBot });
+  if (selfTest) require(path.join(__dirname, '..', 'tools', testArg === '--siteshots' ? 'siteshots.js' : 'selftest.js'))(win, selfTest, { lib, dl, app, getBot, covers, applyCover, findMissingCovers, shortcuts: () => shortcutState });
 });
 
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
   if (dl) dl.cancel();
   try {

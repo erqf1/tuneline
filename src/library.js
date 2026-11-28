@@ -174,6 +174,9 @@ class Library extends EventEmitter {
     let cover = '';
     if (pic && pic.data && this.nativeImage) cover = this.saveCover(Buffer.from(pic.data));
     const old = this.find(job.path);
+    // Cover aus dem Netz (nur in der Bibliothek, nicht in der Datei) bleibt beim Neu-Einlesen
+    const webCover = !cover && old && old.webCover ? old.webCover : '';
+    if (webCover) cover = webCover;
     const song = {
       path: job.path,
       title: (c.title || '').trim(),
@@ -190,6 +193,7 @@ class Library extends EventEmitter {
       lastPlayed: old ? old.lastPlayed || 0 : 0,
       liked: old ? !!old.liked : false,
       cover,
+      webCover,
       size: st.size,
       mtime: st.mtimeMs,
     };
@@ -199,6 +203,7 @@ class Library extends EventEmitter {
     } else {
       this.songs.push(song);
       this.byKey.set(keyOf(song.path), song);
+      if (!cover) this.emit('added-nocover', song);
     }
     if (job.playlist) this.addToPlaylist(job.playlist, [song.path]);
     this.touch();
@@ -221,6 +226,21 @@ class Library extends EventEmitter {
     } catch {
       return '';
     }
+  }
+  /** Cover für Songs setzen (z. B. aus der Cover-Suche). Gleiche Ablage wie die Cover aus den Dateien. */
+  setCover(paths, buf) {
+    const name = this.saveCover(buf);
+    if (!name) return '';
+    for (const p of paths) {
+      const s = this.find(p);
+      if (!s) continue;
+      const old = s.cover;
+      s.cover = name;
+      s.webCover = name;
+      if (old && old !== name) this.dropCover(old, null);
+    }
+    this.touch();
+    return name;
   }
   dropCover(name, except) {
     if (!name || this.songs.some((s) => s !== except && s.cover === name)) return;

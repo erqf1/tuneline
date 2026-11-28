@@ -213,6 +213,7 @@ function songTable(rows, opts = {}) {
     ];
     if (one && one.song) {
       items.push({ label: t('editTags'), run: () => A.editTags(one.path) });
+      items.push({ label: t('findCover'), run: () => A.findCover({ paths: [one.path], artist: one.song.albumArtist || one.song.artist, album: one.song.album, title: one.song.title }) });
       if (one.song.album) items.push({ label: t('goToAlbum'), run: () => A.open('album', albumKey(one.song)) });
       if (one.song.artist) items.push({ label: t('goToArtist'), run: () => A.open('artist', (one.song.albumArtist || one.song.artist).toLowerCase()) });
       items.push({ label: t('showInFolder'), run: () => api.reveal(one.path) });
@@ -306,6 +307,7 @@ function albumCard(a) {
   return card({
     cover: coverEl(a.cover || a.name, 168), title: a.name, sub: [a.artist, a.year || ''].filter(Boolean).join(' · '),
     onOpen: () => A.open('album', a.key), getPaths: () => sortAlbumTracks(a.songs).map((s) => s.path),
+    menuItems: ['-', { label: t('findCover'), run: () => A.findCover({ paths: a.songs.map((s) => s.path), artist: a.artist, album: a.name }) }],
   });
 }
 function artistCard(a) {
@@ -463,7 +465,8 @@ function viewAlbum(key) {
   const getPaths = () => tracks.map((s) => s.path);
   return h('div', { class: 'page' },
     header(a.name, { kicker: t('album'), text: [a.artist, a.year || '', countLine(tracks)].filter(Boolean).join(' · ') },
-      { cover: coverEl(a.cover || a.name, 196, { cls: 'hero' }), back: () => A.back(), actions: playButtons(getPaths) }),
+      { cover: coverEl(a.cover || a.name, 196, { cls: 'hero' }), back: () => A.back(), actions: [...playButtons(getPaths),
+        ...(a.cover ? [] : [h('button', { class: 'btn find-cover', onclick: () => A.findCover({ paths: a.songs.map((s) => s.path), artist: a.artist, album: a.name }) }, icon('search', 16), t('findCover'))])] }),
     songTable(rowsOf(tracks), { numbered: 'track' }));
 }
 

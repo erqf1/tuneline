@@ -1,0 +1,16 @@
+{
+  "name": "tuneline-bot-server",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Tuneline-Discord-Bot als eigener Dienst (Docker/CasaOS)",
+  "license": "Apache-2.0",
+  "main": "server/index.js",
+  "scripts": { "start": "node server/index.js" },
+  "dependencies": {
+    "@discordjs/voice": "0.19.2",
+    "@snazzah/davey": "0.1.12",
+    "discord.js": "14.28.1",
+    "music-metadata": "^11.16.1"
+  },
+  "engines": { "node": ">=22.2" }
+}

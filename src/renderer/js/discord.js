@@ -1,7 +1,7 @@
 // Discord-Bot-Dashboard: einrichten, starten, Server und Sprachkanal wählen, Läuft-gerade, Warteschlange, Sync mit Tuneline.
 import { h, $, toast, showMenu } from './ui.js';
 import { icon, svg } from './icons.js';
-import { S, api, songOf, titleOf, fmtTime } from './state.js';
+import { S, api, t, songOf, titleOf, fmtTime } from './state.js';
 
 let A = null;
 let guildId = null;
@@ -37,7 +37,7 @@ const TX = {
   needChannel: ['Wähl zuerst rechts einen Sprachkanal.', 'Pick a voice channel on the right first.'],
   sent: ['An den Bot geschickt', 'Sent to the bot'], notFound: ['Nichts gefunden', 'Nothing found'],
   commands: ['Befehle im Discord', 'Commands in Discord'],
-  cmdHint: ['/play · /library · /playlist · /sync · /skip · /pause · /queue · /volume · /loop · /shuffle · /leave', '/play · /library · /playlist · /sync · /skip · /pause · /queue · /volume · /loop · /shuffle · /leave'],
+  cmdHint: ['/play · /playnext · /library · /playlist · /sync · /skip · /seek · /queue · /lyrics · /filter · /volume · /loop · /autoplay · /247 · /leave', '/play · /playnext · /library · /playlist · /sync · /skip · /seek · /queue · /lyrics · /filter · /volume · /loop · /autoplay · /247 · /leave'],
   tokenSaved: ['Token gespeichert', 'Token saved'],
 };
 const tx = (k) => (TX[k] ? TX[k][S.settings.language === 'de' ? 0 : 1] : k);
@@ -50,10 +50,38 @@ export function demo(state) {
 export function setActions(a) {
   A = a;
 }
+let lastFx = '';
+const botPlaying = new Map(); // Server -> lief im Bot schon etwas (eigene Warteschlange)?
+/** Klang von Tuneline für den Bot: Equalizer, Effekt, Tempo, Lautstärke angleichen, Lautstärke */
+function fxState() {
+  const P = S.player;
+  const eq = S.settings.eq || {};
+  return { eq: eq.on ? (eq.gains || []).slice() : null, rate: P.rate, effect: P.effect, normalize: !!P.normalize, volume: P.volume, muted: !!P.muted };
+}
+/** Spielt der Bot mit Tuneline mit? Dann ist es hier still (Einstellung, standardmäßig an) */
+export function applyRemote(st) {
+  const P = S.player;
+  const online = st && st.status === 'online';
+  const synced = online && (st.guilds || []).some((g) => g.session && g.session.mode === 'sync' && g.session.channelId);
+  const mute = synced && S.settings.discordMute !== false;
+  P.setRemote(mute);
+  document.body.classList.toggle('on-discord', !!mute);
+  // Bot startet eine eigene Warteschlange, während hier Musik läuft: hier pausieren
+  for (const g of (online && st.guilds) || []) {
+    const ss = g.session;
+    const now = !!(ss && ss.mode === 'queue' && ss.channelId && ss.current && !ss.paused);
+    if (now && !botPlaying.get(g.id) && P.playing && S.settings.discordMute !== false) {
+      P.pause();
+      toast(t('discordTookOver'));
+    }
+    botPlaying.set(g.id, now);
+  }
+}
 export function init() {
   api.onBotState((st) => {
     const wasOnline = S.bot && S.bot.status === 'online';
     S.bot = st;
+    applyRemote(st);
     if (st.status === 'online' && !wasOnline) sendSync();
     if (S.view.kind === 'discord') refresh();
     A.updateBotDot && A.updateBotDot();
@@ -69,12 +97,19 @@ export function init() {
     syncTimer = setTimeout(sendSync, 120);
   });
   setInterval(() => S.bot && S.bot.status === 'online' && sendSync(), 15000);
+  // Equalizer, Effekt oder Lautstärke geändert: gleich an den Bot
+  setInterval(() => {
+    if (!S.bot || S.bot.status !== 'online') return;
+    if (JSON.stringify(fxState()) !== lastFx) sendSync();
+  }, 600);
 }
 function sendSync() {
   if (!S.bot || S.bot.status !== 'online') return;
   const P = S.player;
   const s = songOf(P.path);
-  api.botSync(P.path ? { path: P.path, time: P.time, playing: P.playing, title: titleOf(s, P.path), artist: (s && s.artist) || '', duration: P.duration || (s && s.duration) || 0 } : null);
+  const fx = fxState();
+  lastFx = JSON.stringify(fx);
+  api.botSync(P.path ? { path: P.path, time: P.time, playing: P.playing, title: titleOf(s, P.path), artist: (s && s.artist) || '', duration: P.duration || (s && s.duration) || 0, fx } : { path: null, fx });
 }
 
 const st = () => S.bot || { status: 'off', guilds: [], log: [] };
@@ -153,6 +188,11 @@ function hero() {
             S.settings.botAuto = !S.settings.botAuto;
             A.saveSettings();
           } },
+          { label: t('setDiscordMute'), checked: S.settings.discordMute !== false, run: () => {
+            S.settings.discordMute = S.settings.discordMute === false;
+            A.saveSettings();
+            applyRemote(S.bot);
+          } },
         ], r.right, r.bottom + 4, { alignRight: true });
       } }) : null));
 }
@@ -210,7 +250,7 @@ function nowCard(g) {
       h('div', { class: 'dc-now-art ph', html: svg('discord', 46) }),
       h('div', { class: 'dc-now-body' }, h('h2', { text: tx('nothing') }), h('p', { class: 'hint', text: mode === 'sync' ? tx('syncInfo') : tx('nothingHint') }), seg));
   }
-  const vol = h('input', { type: 'range', class: 'dc-vol', min: 0, max: 200, step: 5, value: Math.round(ss.volume * 100) });
+  const vol = h('input', { type: 'range', class: 'dc-vol', min: 0, max: 300, step: 5, value: Math.round(ss.volume * 100) });
   vol.addEventListener('change', () => cmd('volume', Number(vol.value) / 100));
   vol.addEventListener('input', () => (vol.nextSibling.textContent = `${vol.value} %`));
   return h('div', { class: `dc-card dc-now ${ss.paused ? 'paused' : 'playing'}` },
@@ -218,7 +258,7 @@ function nowCard(g) {
     h('div', { class: 'dc-now-art' }, cur.cover ? h('img', { src: cur.cover, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph', html: svg('note', 48) }),
       h('div', { class: 'dc-eq' }, h('i'), h('i'), h('i'), h('i'))),
     h('div', { class: 'dc-now-body' },
-      h('div', { class: 'dc-now-kicker', text: mode === 'sync' ? `🔗 ${tx('modeSync')}` : cur.requester ? `${tx('by')} ${cur.requester}` : '' }),
+      h('div', { class: 'dc-now-kicker', text: mode === 'sync' ? tx('modeSync') : cur.requester ? `${tx('by')} ${cur.requester}` : '' }),
       h('h2', { text: cur.title || '–' }),
       h('div', { class: 'dc-now-artist', text: cur.artist || '' }),
       h('div', { class: 'dc-prog', 'data-el': ss.elapsed, 'data-at': ss.at, 'data-dur': cur.duration || 0, 'data-paused': ss.paused ? '1' : '' },
@@ -301,7 +341,7 @@ function voiceCard(g) {
 function activityCard() {
   const log = (st().log || []).filter((l) => l.kind !== 'error').slice(0, 8);
   if (!log.length) return null;
-  const ico = { play: '🎵', sync: '🔗', join: '👋', ready: '✅' };
+  const ico = { play: 'note', sync: 'link', join: 'volume', ready: 'check' };
   return h('div', { class: 'dc-card dc-log' }, h('h3', { text: tx('activity') }),
-    log.map((l) => h('div', { class: 'dc-log-item' }, h('span', { text: ico[l.kind] || '•' }), h('span', { class: 'tt', text: l.text }), h('span', { class: 'sub', text: new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }))));
+    log.map((l) => h('div', { class: 'dc-log-item' }, h('span', { class: 'dc-log-ico', html: svg(ico[l.kind] || 'note', 14) }), h('span', { class: 'tt', text: l.text }), h('span', { class: 'sub', text: new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }))));
 }

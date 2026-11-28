@@ -12,17 +12,19 @@ Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid
 - **Playlists** – erstellen, per Ziehen sortieren, als M3U importieren und exportieren.
 - **Warteschlange** – „Als Nächstes“, „Zur Warteschlange“, umsortieren, Zufall und Wiederholen.
 - **Jetzt läuft** – großes Cover auf verschwommenem Hintergrund, mittig oder unten links, mit Songtext oder Warteschlange daneben und einem Visualizer in den Farben des Covers (Leuchten, Welle, Ring – standardmäßig aus).
-- **Klang** – 10-Band-Equalizer mit Voreinstellungen, Lautstärke angleichen, Überblenden (0–12 s) oder lückenlos.
+- **Klang** – 10-Band-Equalizer mit Voreinstellungen, Lautstärke angleichen, Überblenden (0–12 s) oder lückenlos, Lautstärke bis 300 %.
 - **Windows-Medienanzeige** – Cover und Titel in der Lautstärke-Anzeige, Medientasten und Knöpfe in der Taskleiste.
 - **Angaben bearbeiten** – Titel, Interpret, Album, Jahr, Genre und Cover (MP3, M4A, FLAC); der Ton wird nur kopiert.
+- **Cover suchen** – fehlende Cover bei iTunes, Deezer und MusicBrainz/Cover Art Archive finden (Rechtsklick → „Cover suchen …“ oder alle auf einmal). Nach dem Import automatisch, aber nur bei sicherem Treffer. Auf Wunsch auch direkt in die Datei.
+- **Globale Tastenkürzel** – Abspielen/Pause, Weiter, Zurück, Lautstärke, Stumm, Gefällt mir, Mischen, Wiederholen, Jetzt läuft und Fenster zeigen – auch wenn Tuneline im Hintergrund ist. Frei belegbar (Standard: Strg+Alt+Leertaste, Strg+Alt+→/←/↑/↓ …), Konflikte werden angezeigt.
 - **Musik holen** – auf YouTube oder Spotify suchen, Links zu Songs, Alben und Playlists einfügen oder MP3-Direktlinks laden. Dafür nutzt Tuneline [yt-dlp](https://github.com/yt-dlp/yt-dlp), das beim ersten Benutzen geladen wird. Lad nur herunter, was du darfst.
 - **Songtexte** – synchron mitlaufend von [LRCLIB](https://lrclib.net).
 - **Statistik und Rückblick** – Hörzeit, Top-Songs und Top-Interpreten für Woche, Monat und Jahr.
 - **Tempo und Effekte** – 0,75× bis 1,5×, Nightcore, Slowed + Reverb.
-- **Discord-Bot** – eigener Musik-Bot für deinen Server, der direkt in Tuneline läuft: `/play` (YouTube, Spotify-, SoundCloud-Links), `/library` und `/playlist` aus deiner Bibliothek, `/sync` spielt genau mit, was Tuneline gerade spielt. Dazu ein Dashboard mit Sprachkanälen, Zuhörern und Warteschlange.
+- **Discord-Bot** – eigener Musik-Bot für deinen Server, der direkt in Tuneline läuft: `/play` mit Vorschlägen beim Tippen (YouTube, Spotify-, SoundCloud-Links – nimmt die normale Song-Version statt Musikvideo oder Let's Play), `/library` und `/playlist` aus deiner Bibliothek, `/sync` spielt genau mit, was Tuneline gerade spielt – mit Equalizer, Effekten und Lautstärke, Tuneline selbst ist dann stumm. Ein einziges Player-Panel im Kanal, das sich selbst aktualisiert, dazu `/filter` (Bassboost, Nightcore, Slowed + Reverb, Vaporwave, 8D), `/seek`, `/lyrics`, `/autoplay`, `/247`. Dashboard mit Sprachkanälen, Zuhörern und Warteschlange.
 - **Handy-Fernbedienung** – QR-Code scannen und Tuneline im WLAN vom Handy steuern. Die [Handy-App](https://github.com/erqf1/tuneline-mobile) holt sich darüber Songs und Playlists.
 - **Aufräumen** – Duplikate finden, Dateien in den Papierkorb löschen. Den Discord-Status kannst du einschalten, er ist standardmäßig aus.
-- **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Stil Acryl, Akzentfarbe, 12 Sprachen.
+- **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Stil Acryl, Akzentfarbe, 12 Sprachen. Neues Logo: eine Schallplatte mit Tonarm (`assets/logo/`).
 
 Aus Vidline umgestiegen? Beim ersten Start übernimmt Tuneline die Bibliothek, Cover und Playlists des alten Musik-Plugins automatisch.
 
@@ -37,8 +39,11 @@ npm start
 - `src/main.js` – Hauptprozess: Fenster, eigenes Schema `tune://` (Oberfläche, Musik mit Range-Anfragen, Cover vom selben Ursprung, sonst bekäme Web Audio nur Stille), Updates
 - `src/library.js` – Bibliothek, Playlists, beobachtete Ordner, Vidline-Übernahme
 - `src/tools.js` – Tags schreiben mit FFmpeg, yt-dlp
+- `src/covers.js` – Cover-Suche (iTunes, Deezer, MusicBrainz)
+- `src/ytsearch.js` – schnelle YouTube-Suche mit Bewertung (normale Song-Version zuerst)
+- `tools/bot-entry.js` – Discord-Bot
 - `src/renderer/js/player.js` – zwei Audio-Decks für Überblenden, Web Audio mit Equalizer und Analyse
-- `npx electron . --selftest <ordner>` – unsichtbarer, stummer Selbsttest (64 Prüfungen, erzeugt Test-Songs mit FFmpeg)
+- `npx electron . --selftest <ordner>` – unsichtbarer, stummer Selbsttest (über 120 Prüfungen, erzeugt Test-Songs mit FFmpeg)
 - `npx electron . --siteshots <ordner>` – Bilder für die Website
 
 ## Lizenz

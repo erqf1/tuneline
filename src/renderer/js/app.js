@@ -79,6 +79,7 @@ const actions = {
   open,
   back,
   editTags: (p) => D.editTags(p),
+  findCover: (o) => D.findCover(o),
   removeSongs,
   playlistMenu,
   playlistActions,
@@ -335,7 +336,7 @@ function renderQueue() {
 // ---------------------------------------------------------------- Player-Leiste
 let seekDrag = false;
 function buildBar() {
-  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 2, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
+  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 3, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
     P.setVolume(Number(e.target.value));
     S.settings.volume = P.volume;
     saveSettings();
@@ -360,6 +361,7 @@ function buildBar() {
     h('div', { class: 'bar-left' },
       h('div', { id: 'bar-cover', class: 'bar-cover', title: `${t('nowPlaying')} (N)` }),
       h('div', { class: 'bar-text' }, h('div', { id: 'bar-title', class: 'name' }), h('div', { id: 'bar-artist', class: 'sub' })),
+      h('span', { class: 'bar-dc', title: t('onDiscordHint') }, icon('discord', 13), t('onDiscord')),
       h('button', { id: 'bar-like', class: 'like', title: `${t('like')} (L)`, onclick: () => {
         const s = songOf(P.path);
         if (s) api.like([s.path], !s.liked);
@@ -680,6 +682,28 @@ function wirePlayer() {
       // egal
     }
   }
+  // Globale Tastenkürzel (Hauptprozess meldet sie, auch wenn Tuneline im Hintergrund ist)
+  api.onShortcut((a) => {
+    if (a === 'toggle') P.toggle();
+    else if (a === 'next') P.next();
+    else if (a === 'prev') P.prev();
+    else if (a === 'volUp' || a === 'volDown') {
+      P.setVolume(P.volume + (a === 'volUp' ? 0.05 : -0.05));
+      S.settings.volume = P.volume;
+      saveSettings();
+    } else if (a === 'mute') P.toggleMute();
+    else if (a === 'shuffle') toggleShuffle();
+    else if (a === 'repeat') cycleRepeat();
+    else if (a === 'now') {
+      if (!N.isOpen() && P.path) N.open();
+    } else if (a === 'like') {
+      const s = songOf(P.path);
+      if (s) {
+        api.like([s.path], !s.liked);
+        toast(t(s.liked ? 'unlike' : 'like'));
+      }
+    }
+  });
   api.onCommand((c) => {
     if (c === 'toggle') P.toggle();
     else if (c === 'next') P.next();
