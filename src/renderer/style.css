@@ -157,6 +157,8 @@ svg .f { fill: currentColor; stroke: none; }
 .link:hover { color: var(--text); text-decoration: underline; }
 .shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 168px; gap: 8px; overflow-x: auto; margin: -4px -26px 0; padding: 4px 16px 8px; scroll-padding-inline: 16px;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.shelf-row::-webkit-scrollbar-thumb { background-color: transparent; }
+.shelf-row:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 35%, transparent); }
 .quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-top: 8px; }
 .quick-item { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 0; height: 56px; border: 0; border-radius: var(--radius-sm); background: var(--panel2); text-align: left; overflow: hidden; cursor: default; }
 .quick-item .cover { border-radius: 0; }
