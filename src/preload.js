@@ -81,6 +81,14 @@ contextBridge.exposeInMainWorld('api', {
   downloadDirect: (opts) => invoke('get:direct', opts),
   onFetchItem: (cb) => on('get:item', cb),
 
+  coverSearch: (info) => invoke('cover:search', info),
+  coverApply: (opts) => invoke('cover:apply', opts),
+  coverFindMissing: () => invoke('cover:find-missing'),
+  onCoverProgress: (cb) => on('cover:progress', cb),
+  shortcutsGet: () => invoke('shortcuts:get'),
+  shortcutsApply: () => invoke('shortcuts:apply'),
+  onShortcut: (cb) => on('shortcut', cb),
+
   openExternal: (url) => invoke('shell:open-external', url),
   reveal: (p) => invoke('shell:reveal', p),
 });

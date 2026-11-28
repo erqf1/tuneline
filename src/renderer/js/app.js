@@ -79,6 +79,7 @@ const actions = {
   open,
   back,
   editTags: (p) => D.editTags(p),
+  findCover: (o) => D.findCover(o),
   removeSongs,
   playlistMenu,
   playlistActions,
@@ -681,6 +682,28 @@ function wirePlayer() {
       // egal
     }
   }
+  // Globale Tastenkürzel (Hauptprozess meldet sie, auch wenn Tuneline im Hintergrund ist)
+  api.onShortcut((a) => {
+    if (a === 'toggle') P.toggle();
+    else if (a === 'next') P.next();
+    else if (a === 'prev') P.prev();
+    else if (a === 'volUp' || a === 'volDown') {
+      P.setVolume(P.volume + (a === 'volUp' ? 0.05 : -0.05));
+      S.settings.volume = P.volume;
+      saveSettings();
+    } else if (a === 'mute') P.toggleMute();
+    else if (a === 'shuffle') toggleShuffle();
+    else if (a === 'repeat') cycleRepeat();
+    else if (a === 'now') {
+      if (!N.isOpen() && P.path) N.open();
+    } else if (a === 'like') {
+      const s = songOf(P.path);
+      if (s) {
+        api.like([s.path], !s.liked);
+        toast(t(s.liked ? 'unlike' : 'like'));
+      }
+    }
+  });
   api.onCommand((c) => {
     if (c === 'toggle') P.toggle();
     else if (c === 'next') P.next();

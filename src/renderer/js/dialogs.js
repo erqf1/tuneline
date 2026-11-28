@@ -36,13 +36,13 @@ export async function openSettings(tab = 'general') {
     saveSettings();
     A.theme();
   };
-  const tabs = [['general', t('tabGeneral')], ['playback', t('tabPlayback')], ['library', t('tabLibrary')]];
+  const tabs = [['general', t('tabGeneral')], ['playback', t('tabPlayback')], ['library', t('tabLibrary')], ['keys', t('tabShortcuts')]];
   const panes = h('div', { class: 'set-pane' });
   const tabBar = h('div', { class: 'seg set-tabs' });
   const show = (id) => {
     tab = id;
     tabBar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
-    panes.replaceChildren(id === 'general' ? general() : id === 'playback' ? playback() : library());
+    panes.replaceChildren(id === 'general' ? general() : id === 'playback' ? playback() : id === 'keys' ? keysPane() : library());
   };
   for (const [id, label] of tabs) tabBar.append(h('button', { text: label, 'data-id': id, onclick: () => show(id) }));
 
@@ -138,6 +138,7 @@ export async function openSettings(tab = 'general') {
           dlDir.textContent = d;
           saveSettings();
         } }))),
+      coverOpt(),
       h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('dupsTitle') }),
         h('button', { class: 'btn', onclick: () => {
           if (close) close(1);
@@ -146,6 +147,93 @@ export async function openSettings(tab = 'general') {
       h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('takeVidline') }),
         h('button', { class: 'btn', onclick: () => A.importVidline() }, icon('download', 16), t('takeVidlineBtn')),
         h('p', { class: 'hint', text: t('vidlineHint') })));
+  };
+
+  const coverOpt = () => {
+    const status = h('p', { class: 'hint cover-status' });
+    const btn = h('button', { class: 'btn', onclick: async () => {
+      btn.disabled = true;
+      const off = api.onCoverProgress((p) => {
+        status.textContent = t('coverAllProgress', p);
+      });
+      const r = await api.coverFindMissing();
+      off();
+      btn.disabled = false;
+      if (r.ok) status.textContent = r.total ? t('coverAllDone', { found: r.found }) : t('coverAllNone');
+    } }, icon('search', 16), t('coverAllBtn'));
+    return h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('covers') }),
+      check(t('coverAuto'), S.settings.coverAuto !== false, (v) => {
+        S.settings.coverAuto = v;
+        saveSettings();
+      }, t('coverAutoHint')),
+      check(t('coverWriteFile'), !!S.settings.coverWrite, (v) => {
+        S.settings.coverWrite = v;
+        saveSettings();
+      }),
+      h('div', {}, btn), status);
+  };
+
+  const keysPane = () => {
+    const list = h('div', { class: 'keys-list' });
+    let info = { defaults: {}, state: {} };
+    let recording = null;
+    const fill = () => {
+      list.replaceChildren(...globalActions().map(([id, label]) => {
+        const st = info.state[id] || {};
+        const accel = (S.settings.shortcuts && id in S.settings.shortcuts) ? S.settings.shortcuts[id] : info.defaults[id] || '';
+        const problem = S.settings.globalKeys === false || !accel ? '' : st.error === 'taken' ? t('keyTaken') : st.error === 'duplicate' ? t('keyDuplicate', { name: actionName(st.other) }) : '';
+        const key = h('button', { class: `key-btn ${recording === id ? 'rec' : ''}`, 'data-id': id, text: recording === id ? t('keyPress') : accel ? accelLabel(accel) : t('keyNone'), onclick: () => {
+          recording = recording === id ? null : id;
+          fill();
+          if (recording) list.querySelector(`.key-btn[data-id="${id}"]`).focus();
+        } });
+        key.addEventListener('keydown', (e) => {
+          if (recording !== id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === 'Escape') {
+            recording = null;
+            return fill();
+          }
+          const a = accelFromEvent(e);
+          if (a === null) return; // nur eine Umschalttaste
+          if (!a) {
+            toast(t('keyNeedMod'));
+            return undefined;
+          }
+          recording = null;
+          setKey(id, a);
+          return undefined;
+        });
+        return h('div', { class: `key-row edit ${problem ? 'bad' : ''}` }, h('span', { class: 'key-name', text: label }), key,
+          h('button', { class: 'icon-btn small', title: t('remove'), html: svg('close', 14), disabled: !accel, onclick: () => setKey(id, '') }),
+          problem ? h('span', { class: 'key-problem', text: problem }) : null);
+      }));
+    };
+    const apply = async () => {
+      await saveSettings(true);
+      info.state = await api.shortcutsApply();
+      fill();
+    };
+    const setKey = (id, accel) => {
+      S.settings.shortcuts = { ...(S.settings.shortcuts || {}), [id]: accel };
+      apply();
+    };
+    api.shortcutsGet().then((r) => {
+      info = r;
+      fill();
+    });
+    return h('div', { class: 'settings' },
+      check(t('globalKeysOn'), S.settings.globalKeys !== false, (v) => {
+        S.settings.globalKeys = v;
+        apply();
+      }),
+      h('p', { class: 'hint', text: t('globalKeysHint') }),
+      list,
+      h('div', { class: 'row-btns' }, h('button', { class: 'btn small', text: t('resetDefaults'), onclick: () => {
+        S.settings.shortcuts = {};
+        apply();
+      } }), h('button', { class: 'btn small', text: t('shortcuts'), onclick: () => shortcuts() })));
   };
 
   show(tab);
@@ -162,7 +250,116 @@ function shortcuts() {
     [t('volumeKeys'), `${mod}+↑ ↓`], [t('mute'), 'M'], [t('shuffle'), 'S'], [t('repeat'), 'R'], [t('like'), 'L'],
     [t('search'), `${mod}+F`], [t('queue'), 'Q'], [t('nowPlaying'), 'N'], [t('importFiles'), `${mod}+O`],
   ];
-  dialog({ title: t('shortcuts'), body: h('div', { class: 'keys' }, rows.map(([a, b]) => h('div', { class: 'key-row' }, h('span', { text: a }), h('kbd', { text: b })))), buttons: [{ label: t('close'), value: 1, primary: true }] });
+  const body = h('div', { class: 'keys' }, h('div', { class: 'keys-head', text: t('inApp') }), rows.map(([a, b]) => h('div', { class: 'key-row' }, h('span', { text: a }), h('kbd', { text: b }))));
+  api.shortcutsGet().then((r) => {
+    if (S.settings.globalKeys === false) return;
+    const acts = globalActions().map(([id, label]) => [label, r.state[id]]).filter(([, st]) => st && st.accel);
+    if (!acts.length) return;
+    body.append(h('div', { class: 'keys-head', text: t('globalKeys') }),
+      ...acts.map(([label, st]) => h('div', { class: `key-row ${st.ok ? '' : 'bad'}` }, h('span', { text: label }), h('kbd', { text: accelLabel(st.accel), title: st.ok ? '' : t('keyTaken') }))));
+  });
+  dialog({ title: t('shortcuts'), body, buttons: [{ label: t('close'), value: 1, primary: true }] });
+}
+
+// ---------------------------------------------------------------- Globale Kürzel: Namen und Anzeige
+const GLOBAL_KEYS = [['toggle', 'playPause'], ['next', 'next'], ['prev', 'prev'], ['volUp', 'volUp'], ['volDown', 'volDown'], ['mute', 'mute'],
+  ['like', 'like'], ['shuffle', 'shuffle'], ['repeat', 'repeat'], ['now', 'nowPlaying'], ['window', 'toggleWindow']];
+const globalActions = () => GLOBAL_KEYS.map(([id, k]) => [id, t(k)]);
+const actionName = (id) => {
+  const hit = GLOBAL_KEYS.find(([x]) => x === id);
+  return hit ? t(hit[1]) : id;
+};
+/** „CommandOrControl+Alt+Right“ -> „Strg+Alt+→“ (Mac: ⌘⌥→) */
+export function accelLabel(a) {
+  const mac = S.info.platform === 'darwin';
+  const ctrl = S.settings.language === 'de' ? 'Strg' : 'Ctrl';
+  const map = { CommandOrControl: mac ? '⌘' : ctrl, Control: mac ? '⌃' : ctrl, Alt: mac ? '⌥' : 'Alt', Shift: mac ? '⇧' : (S.settings.language === 'de' ? 'Umschalt' : 'Shift'), Super: mac ? '⌘' : 'Win',
+    Right: '→', Left: '←', Up: '↑', Down: '↓', Space: S.settings.language === 'de' ? 'Leertaste' : 'Space' };
+  return String(a || '').split('+').map((p) => map[p] || p).join(mac ? '' : '+');
+}
+/** Tastendruck -> Electron-Accelerator. null = nur Umschalttaste gedrückt, '' = ungültig */
+function accelFromEvent(e) {
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return null;
+  const mac = S.info.platform === 'darwin';
+  const mods = [];
+  if (mac ? e.metaKey : e.ctrlKey) mods.push('CommandOrControl');
+  if (mac && e.ctrlKey) mods.push('Control');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (!mac && e.metaKey) mods.push('Super');
+  const c = e.code;
+  let key = '';
+  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
+  else if (/^Digit\d$/.test(c)) key = c.slice(5);
+  else if (/^Numpad\d$/.test(c)) key = `num${c.slice(6)}`;
+  else if (/^F([1-9]|1\d|2[0-4])$/.test(c)) key = c;
+  else key = { ArrowRight: 'Right', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowDown: 'Down', Space: 'Space', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`',
+    NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec' }[c] || '';
+  if (!key) return '';
+  // Ohne Ctrl/Alt/Cmd würde man normale Tasten in allen Programmen wegnehmen (F-Tasten gehen auch so)
+  if (!mods.some((m) => m !== 'Shift') && !/^F\d+$/.test(key)) return '';
+  return [...mods, key].join('+');
+}
+
+// ---------------------------------------------------------------- Cover suchen (iTunes, Deezer, MusicBrainz)
+export async function findCover({ paths, artist = '', album = '', title = '' }) {
+  if (!paths || !paths.length) return;
+  const input = h('input', { class: 'input', value: [artist, album || title].filter(Boolean).join(' – '), spellcheck: 'false', placeholder: t('coverQuery') });
+  const grid = h('div', { class: 'cover-grid' });
+  const status = h('p', { class: 'hint' });
+  const write = h('input', { type: 'checkbox', checked: !!S.settings.coverWrite, onchange: (e) => {
+    S.settings.coverWrite = e.target.checked;
+    saveSettings();
+  } });
+  let close = null;
+  let busy = false;
+  const go = async () => {
+    const raw = input.value.trim();
+    if (!raw) return;
+    // „Interpret – Album“ wieder trennen; sonst alles als Suchbegriff
+    const m = /^(.+?)\s+[-–]\s+(.+)$/.exec(raw);
+    const info = m ? { artist: m[1], album: album ? m[2] : '', title: album ? '' : m[2] } : { artist: '', album: album ? raw : '', title: album ? '' : raw };
+    status.textContent = t('coverSearching');
+    grid.replaceChildren();
+    const r = await api.coverSearch(info);
+    if (!r.ok || r.offline) {
+      status.textContent = t('coverOffline');
+      return;
+    }
+    status.textContent = r.items.length ? '' : t('coverNone');
+    grid.replaceChildren(...r.items.map((it) => h('button', { class: `cover-hit ${it.sure ? 'sure' : ''}`, title: [it.artist, it.album].filter(Boolean).join(' – '), onclick: async () => {
+      if (busy) return;
+      busy = true;
+      status.textContent = '…';
+      // läuft ein betroffener Song, Datei kurz freigeben, damit FFmpeg sie ersetzen darf
+      const playing = write.checked && paths.includes(S.player.path) ? S.player.release(S.player.path) : null;
+      const res = await api.coverApply({ paths, url: it.url, writeFile: write.checked });
+      if (playing) playing();
+      busy = false;
+      if (res.ok) {
+        toast(t('coverSaved'));
+        if (close) close(1);
+      } else status.textContent = `${t('coverOffline')} ${res.error || ''}`;
+    } },
+      h('img', { src: it.thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
+      h('span', { class: 'cover-meta' }, h('b', { text: it.source }), h('span', { text: `${it.width}×${it.height}` })))));
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      go();
+    }
+  });
+  const body = h('div', { class: 'cover-find no-enter' },
+    h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary', text: t('search'), onclick: go })),
+    paths.length > 1 ? h('p', { class: 'hint', text: t('coverForSongs', { n: paths.length }) }) : null,
+    status, grid,
+    h('label', { class: 'check' }, write, t('coverWriteFile')));
+  go();
+  await dialog({ title: t('coverSearchTitle'), body, wide: true, className: 'cover-dialog', buttons: [{ label: t('close'), value: 1 }], onOpen: (_c, c) => {
+    close = c;
+  } });
 }
 
 // ---------------------------------------------------------------- Equalizer

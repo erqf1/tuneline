@@ -9,7 +9,7 @@ const { ffmpegPath, run } = require('../src/tools');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = async function selftest(win, dir, { lib, app, getBot }) {
+module.exports = async function selftest(win, dir, { lib, app, getBot, covers, applyCover, shortcuts }) {
   const results = [];
   const check = (name, ok, extra = '') => {
     results.push({ name, ok: !!ok });
@@ -430,6 +430,163 @@ module.exports = async function selftest(win, dir, { lib, app, getBot }) {
     await sleep(300);
     check('Dashboard meldet das falsche Token', await js('!!document.querySelector(".dc-setup .dc-warn")'));
     await bot.stop();
+    await js('__tl.open("home")');
+
+    // ---- 1.4: Discord-Bot wie FlaviBot (Panel, Filter, Klang von Tuneline)
+    const ys = require('./ytsearch.js');
+    const fake = (title, channel, views, duration) => ({ type: 'video', id: 'x', title, channel, views, duration, rank: 0 });
+    check('Suche: normale Version vor Let\'s Play, Loop und Cover',
+      ys.score(fake('Artist - Song (Official Audio)', 'Artist', 2e6, 200), 'artist song') > ys.score(fake("Let's Play Song Part 3", 'Gamer', 5e6, 1500), 'artist song')
+      && ys.score(fake('Artist - Song', 'Artist - Topic', 3e5, 200), 'artist song') > ys.score(fake('Artist - Song (1 Hour Loop)', 'Loops', 4e6, 3600), 'artist song')
+      && ys.score(fake('Artist - Song (Piano Cover)', 'Pianist', 1e6, 210), 'artist song') < ys.score(fake('Artist - Song (Lyrics)', 'Lyrics Channel', 1e6, 205), 'artist song'));
+    check('Suche: Notfall nimmt trotzdem ein Video', ys.score(fake("Let's Play Song", 'Gamer', 1e5, 600), 'song') > -Infinity);
+    check('Vorschläge: höchstens 100 Zeichen', ys.label(fake('x'.repeat(200), 'y'.repeat(50), 1, 200)).length <= 100 && /2:00$/.test(ys.label(fake('x'.repeat(200), 'y', 1, 120))));
+    const yt = await ys.search('Daft Punk Get Lucky').catch(() => null);
+    check('YouTube-Suche (Netz) findet die normale Version', !yt || (yt.videos[0] && /daft punk/i.test(yt.videos[0].channel) && !/video/i.test(yt.videos[0].title)), yt ? `${yt.videos[0] && yt.videos[0].title}` : 'offline');
+    const bot2 = getBot();
+    const ps = bot2.session('panel-test');
+    ps.current = bot2.localTrack(lib.songs.find((x) => x.title === 'Morgen'), 'Test');
+    ps.queue = [ps.current, { ...ps.current, id: 'b', title: 'Danach' }];
+    ps.index = 0;
+    ps.startedAt = Date.now();
+    const pay = bot2.npPayload(ps);
+    check('Bot-Panel: zwei Knopfreihen mit je fünf Knöpfen', pay.components.length === 2 && pay.components.every((r) => r.components.length === 5) && pay.embeds[0].data.footer.text.includes('Danach'));
+    ps.current = null;
+    check('Bot-Panel ohne Song: keine Knöpfe (Nachricht wird bearbeitet, nicht neu)', bot2.npPayload(ps).components.length === 0);
+    ps.queue = Array.from({ length: 25 }, (_v, k) => ({ id: `q${k}`, title: `Song ${k}`, artist: 'A', duration: 100 }));
+    ps.index = -1;
+    const qp = bot2.queuePayload(ps, 1);
+    check('Bot: Warteschlange mit Seiten', qp.components.length === 1 && /2\/3/.test(qp.embeds[0].data.footer.text));
+    bot2.setFx({ eq: [6, 0, 0, 0, 0, 0, 0, 0, 0, 3], effect: 'nightcore', rate: 1, normalize: true, volume: 1.5, muted: false });
+    ps.mode = 'sync';
+    const flt = bot2.audioFilter(ps);
+    check('Bot übernimmt Equalizer, Effekt und Lautstärke von Tuneline', /lowshelf=f=32:g=6/.test(flt.af) && /highshelf=f=16000:g=3/.test(flt.af) && /asetrate=60000/.test(flt.af) && /acompressor/.test(flt.af) && /alimiter/.test(flt.af) && flt.rate === 1.25, flt.af);
+    ps.filter = 'bassboost';
+    ps.mode = 'queue';
+    check('Bot: /filter Bassboost', /bass=g=8/.test(bot2.audioFilter(ps).af));
+    bot2.sessions.delete('panel-test');
+    // Filterkette wirklich durch FFmpeg schicken
+    const fs2 = bot2.session('fx-test');
+    fs2.filter = 'slowed';
+    const ftr = bot2.localTrack(lib.songs.find((x) => x.title === 'Morgen'), 'Test');
+    fs2.current = ftr;
+    bot2.startStream(fs2, ftr, 1);
+    await sleep(2000);
+    const fres = fs2.player.state.resource;
+    check('Bot: FFmpeg spielt mit Filtern (Slowed + Reverb)', !!fres && fres.playStream.readableLength > 0 && Math.abs(fs2.rate - 0.82) < 0.01);
+    fs2.startedAt = Date.now() - 10000;
+    fs2.offset = 0;
+    check('Bot: Zeit läuft mit dem Tempo (0,82×)', Math.abs(bot2.elapsed(fs2) - 8.2) < 0.3);
+    bot2.destroySession(fs2);
+    bot2.sessions.delete('fx-test');
+    bot2.setFx(null);
+    // (AudioContext läuft nur beim Abspielen weiter – sonst bleibt der Wert stehen)
+    await js(`__tl.actions.play([${JSON.stringify(lib.songs.find((x) => x.title === 'Morgen').path)}], 0)`);
+    await until(() => js('__tl.P.playing'));
+    await js('__tl.P.setRemote(true)');
+    await sleep(500);
+    check('Discord spielt mit: Tuneline hier stumm', await js('__tl.P.remote === true && __tl.P.master.gain.value < 0.02'), await js('String(__tl.P.master.gain.value)'));
+    await js('__tl.P.setRemote(false); __tl.P.pause()');
+    await js('__tl.P.setVolume(2.8)');
+    await sleep(300);
+    check('Lautstärke bis 300 %, über 100 % verdichtet', await js('__tl.P.volume === 2.8 && __tl.P.loud.ratio.value > 2 && __tl.P.master.gain.value > 4 && +document.querySelector("#vol").max === 3'));
+    await js('__tl.P.setVolume(0.8)');
+
+    // ---- 1.4: Cover suchen
+    const stille = lib.songs.filter((x) => x.album === 'Stille');
+    await js(`__tl.open("album", __tl.albums().find((a) => a.name === "Stille").key)`);
+    await sleep(300);
+    check('Albumseite ohne Cover: Knopf „Cover suchen“', await js('!!document.querySelector(".vh-actions .find-cover")'));
+    const png = path.join(dir, 'netzcover.png');
+    await run(ffmpegPath(), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x3366cc:s=900x900', '-frames:v', '1', png]).done;
+    const r1 = await applyCover(stille.map((x) => x.path), fs.readFileSync(png), false);
+    check('Cover in die Bibliothek (gleiche Ablage)', r1.ok && stille.every((x) => x.cover === r1.cover && x.webCover === r1.cover) && fs.existsSync(path.join(lib.coverDir, r1.cover)));
+    lib.refresh(stille[0].path);
+    await sleep(1500);
+    check('Netz-Cover bleibt beim Neu-Einlesen', lib.find(stille[0].path).cover === r1.cover);
+    const flac = stille.find((x) => x.path.endsWith('.flac'));
+    const r2 = await applyCover([flac.path], fs.readFileSync(png), true);
+    await until(() => lib.find(flac.path).cover && !lib.find(flac.path).webCover, 8000);
+    check('Cover in die Datei geschrieben (Ton nur kopiert)', r2.written === 1 && !lib.find(flac.path).webCover && !!lib.find(flac.path).cover && Math.abs(lib.find(flac.path).duration - 10) < 0.3);
+    const cv = await covers.search({ artist: 'Daft Punk', album: 'Random Access Memories' }, { sources: ['itunes'] }).catch(() => ({ offline: true, items: [] }));
+    check('Cover-Suche iTunes (Netz): sicherer Treffer in 1000 px', cv.offline || (cv.items[0] && cv.items[0].sure && cv.items[0].width >= 1000 && /1000x1000/.test(cv.items[0].url)), cv.offline ? 'offline' : '');
+    const cn = require('../src/covers.js');
+    check('Cover-Treffer: „(Deluxe Edition)“ zählt als dasselbe Album', cn.same('Random Access Memories (Deluxe Edition)', 'random access memories') && cn.artistFits('Daft Punk', 'Daft Punk & Pharrell Williams') && !cn.same('Discovery', 'Homework'));
+    await js(`void __tl.D.findCover({ paths: ${JSON.stringify(stille.map((x) => x.path))}, artist: "Kai Berg", album: "Stille" })`);
+    await sleep(600);
+    check('Dialog „Cover suchen“', await js('!!document.querySelector(".cover-dialog .cover-find input")'));
+    await shot('17-cover-suchen');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    await js('void __tl.D.openSettings("library")');
+    await sleep(300);
+    check('Einstellungen: fehlende Cover automatisch (Standard an) und Knopf für alle', await js('[...document.querySelectorAll(".settings .check")].some((c) => c.textContent === __tl.t("coverAuto") && c.querySelector("input").checked) && [...document.querySelectorAll(".settings .btn")].some((b) => b.textContent.includes(__tl.t("coverAllBtn")))'));
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+
+    // ---- 1.4: Globale Tastenkürzel
+    const sc = shortcuts();
+    const acts = Object.keys(sc);
+    check('Globale Kürzel: 11 Aktionen angemeldet oder als belegt gemeldet', acts.length === 11 && acts.every((a) => sc[a].accel && (sc[a].ok || sc[a].error === 'taken')), acts.filter((a) => !sc[a].ok).join(','));
+    await js('__tl.S.settings.shortcuts = { next: "CommandOrControl+Alt+Space" }; window.api.setSettings(__tl.S.settings)');
+    const dup = await js('window.api.shortcutsApply()');
+    check('Doppelt belegtes Kürzel wird erkannt', dup.next.error === 'duplicate' && dup.next.other === 'toggle');
+    await js('void __tl.D.openSettings("keys")');
+    await sleep(500);
+    check('Einstellungen: Reiter Tastenkürzel mit Liste', await js('document.querySelectorAll(".keys-list .key-row.edit").length === 11 && !!document.querySelector(".key-row.bad .key-problem")'));
+    await js('document.querySelector(".key-btn[data-id=toggle]").click()');
+    await sleep(150);
+    await js('document.querySelector(".key-btn[data-id=toggle]").dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, altKey: true, bubbles: true }))');
+    await sleep(500);
+    check('Kombination aufnehmen', await js('__tl.S.settings.shortcuts.toggle === (__tl.S.info.platform === "darwin" ? "Alt+K" : "CommandOrControl+Alt+K")'), await js('JSON.stringify(__tl.S.settings.shortcuts)'));
+    await shot('18-tastenkuerzel');
+    await js('[...document.querySelectorAll(".settings .btn")].find((b) => b.textContent === __tl.t("resetDefaults")).click()');
+    await sleep(500);
+    check('Zurücksetzen auf Standard', shortcuts().toggle.accel === 'CommandOrControl+Alt+Space' && shortcuts().next.error !== 'duplicate');
+    await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    const wasPlaying = await js('__tl.P.playing');
+    win.webContents.send('shortcut', 'toggle');
+    await sleep(500);
+    check('Kürzel steuert die Wiedergabe', (await js('__tl.P.playing')) !== wasPlaying);
+    if (await js('__tl.P.playing')) await js('__tl.P.pause()');
+
+    // ---- 1.4: Kein Text abgeschnitten – lange Titel mit Unterlängen, drei Fenstergrößen
+    const longFile = path.join(music, 'Gypsy.mp3');
+    await run(ffmpegPath(), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=520:duration=5', '-metadata', 'title=Gypsy Pyjama Party – Legendary', '-metadata', 'artist=Jiggy Gypsy Players',
+      '-metadata', 'album=Yearly Pyjama Party (Legendary Edition)', '-id3v2_version', '3', longFile]).done;
+    lib.import([longFile]);
+    await until(() => lib.find(longFile), 8000);
+    await sleep(400);
+    await js(`__tl.actions.play([${JSON.stringify(longFile)}], 0); __tl.P.pause()`);
+    // Prüft alle sichtbaren Texte, die abgeschnitten werden können: genug Zeilenhöhe für Unterlängen, Luft bei negativem Zeichenabstand
+    const clipCheck = `(() => { const bad = []; for (const el of document.querySelectorAll('body *')) { if (!el.childNodes.length || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+      const cs = getComputedStyle(el); if (cs.overflow === 'visible' && cs.overflowY === 'visible') continue; const r = el.getBoundingClientRect(); if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) continue;
+      const fsz = parseFloat(cs.fontSize); const lh = cs.lineHeight === 'normal' ? fsz * 1.2 : parseFloat(cs.lineHeight);
+      if (lh / fsz < 1.28 && el.scrollHeight > el.clientHeight - 1) bad.push((el.className || el.tagName) + ' lh ' + (lh / fsz).toFixed(2));
+      if (parseFloat(cs.letterSpacing) < -0.1 && parseFloat(cs.paddingLeft) < 1 && el.scrollWidth > el.clientWidth) bad.push((el.className || el.tagName) + ' ls'); }
+      return [...new Set(bad)]; })()`;
+    const clipBad = [];
+    for (const [w, hh] of [[960, 620], [1264, 761], [1920, 1080]]) {
+      win.setContentSize(w, hh);
+      await sleep(400);
+      for (const [view, key] of [['home', null], ['songs', null], ['album', 'long'], ['stats', null], ['discord', null]]) {
+        if (key) await js('__tl.open("album", __tl.albums().find((a) => a.name.startsWith("Yearly")).key)');
+        else await js(`__tl.open(${JSON.stringify(view)})`);
+        await sleep(350);
+        clipBad.push(...(await js(clipCheck)).map((b) => `${w} ${view}: ${b}`));
+        if (view === 'album') await shot(`20-lang-${w}-album`);
+      }
+      for (const layout of ['center', 'corner']) {
+        await js(`__tl.S.settings.nowLayout = "${layout}"; __tl.S.settings.nowSide = "next"; __tl.N.open()`);
+        await sleep(800);
+        clipBad.push(...(await js(clipCheck)).map((b) => `${w} now-${layout}: ${b}`));
+        await shot(`20-lang-${w}-jetzt-${layout}`);
+        await js('__tl.N.close()');
+        await sleep(300);
+      }
+      const sideOk = await js('(() => { const b = [...document.querySelectorAll(".side-foot .nav")].pop().getBoundingClientRect(); const s = document.querySelector("#side"); return b.bottom <= s.getBoundingClientRect().bottom + 1 || s.scrollHeight > s.clientHeight; })()');
+      if (!sideOk) clipBad.push(`${w}: Seitenleiste unten abgeschnitten`);
+    }
+    win.setSize(1280, 800);
+    check('Kein Text abgeschnitten (3 Fenstergrößen, lange Titel mit Unterlängen)', !clipBad.length, clipBad.slice(0, 8).join(' | '));
     await js('__tl.open("home")');
     const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
     check('Songtext von LRCLIB (Netz)', !!(ly && (ly.synced || ly.offline)), ly && ly.offline ? 'offline' : '');
