@@ -14,7 +14,8 @@ process.on('uncaughtException', (e) => {
 
 const OUT = path.join(__dirname, '..', 'assets');
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'js', 'icons.js'), 'utf8');
-const svg = /export function logoSvg[\s\S]*?return `([\s\S]*?)`;/.exec(src)[1].replace(/\$\{size\}/g, '1024');
+const raw = /export function logoSvg[\s\S]*?return `([\s\S]*?)`;/.exec(src)[1];
+const svg = raw.replace(/\$\{size\}/g, '4096');
 
 async function render(win, size, pad) {
   return win.webContents.executeJavaScript(`(async () => {
@@ -76,6 +77,11 @@ app.whenReady().then(async () => {
   const mac = [];
   for (const [type, s] of [['ic11', 32], ['ic12', 64], ['ic07', 128], ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024]]) mac.push([type, await render(win, s, 0.06)]);
   fs.writeFileSync(path.join(OUT, 'icon.icns'), icns(mac));
-  console.log('icon.png, icon.ico, icon.icns geschrieben');
+  // Logo zum Weiterverwenden: SVG und große PNGs (transparent)
+  const LOGO = path.join(OUT, 'logo');
+  fs.mkdirSync(LOGO, { recursive: true });
+  fs.writeFileSync(path.join(LOGO, 'tuneline-logo.svg'), raw.replace(/\$\{size\}/g, '1024').replace(' aria-hidden="true"', ''));
+  for (const sz of [256, 512, 1024, 2048, 4096]) fs.writeFileSync(path.join(LOGO, `tuneline-logo-${sz}.png`), await render(win, sz, 0));
+  console.log('icon.png, icon.ico, icon.icns und assets/logo geschrieben');
   app.quit();
 });
