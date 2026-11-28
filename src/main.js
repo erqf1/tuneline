@@ -450,6 +450,10 @@ function getBot() {
     },
     lang: () => settings.language,
     tuneline: (c) => send('remote:command', { c }),
+    fetch: (u, o) => net.fetch(u, o),
+    lyrics: (info) => lyrics.get(info),
+    // optional: cookies.txt im Datenordner, falls YouTube „Bist du ein Bot?“ fragt
+    cookies: () => userFile('cookies.txt'),
   });
   return bot;
 }

@@ -335,7 +335,7 @@ function renderQueue() {
 // ---------------------------------------------------------------- Player-Leiste
 let seekDrag = false;
 function buildBar() {
-  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 2, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
+  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 3, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
     P.setVolume(Number(e.target.value));
     S.settings.volume = P.volume;
     saveSettings();
@@ -360,6 +360,7 @@ function buildBar() {
     h('div', { class: 'bar-left' },
       h('div', { id: 'bar-cover', class: 'bar-cover', title: `${t('nowPlaying')} (N)` }),
       h('div', { class: 'bar-text' }, h('div', { id: 'bar-title', class: 'name' }), h('div', { id: 'bar-artist', class: 'sub' })),
+      h('span', { class: 'bar-dc', title: t('onDiscordHint') }, icon('discord', 13), t('onDiscord')),
       h('button', { id: 'bar-like', class: 'like', title: `${t('like')} (L)`, onclick: () => {
         const s = songOf(P.path);
         if (s) api.like([s.path], !s.liked);

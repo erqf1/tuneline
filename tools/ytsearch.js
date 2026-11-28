@@ -132,6 +132,43 @@ async function best(query, opts = {}) {
   return videos[0] || null;
 }
 
+/** Passende Songs zu einem Video (YouTube-Mix) – für Autoplay. Let's Plays, Loops usw. fliegen raus. */
+async function related(videoId, { fetchImpl = globalThis.fetch, timeout = 5000, exclude = [] } = {}) {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeout) : null;
+  try {
+    const res = await fetchImpl('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' },
+      body: JSON.stringify({ context: { client: CLIENT }, videoId, playlistId: `RD${videoId}` }),
+      signal: ctl ? ctl.signal : undefined,
+    });
+    if (!res.ok) throw new Error(`YouTube ${res.status}`);
+    const json = await res.json();
+    const out = [];
+    const seen = new Set([videoId, ...exclude]);
+    const visit = (o) => {
+      if (Array.isArray(o)) return o.forEach(visit);
+      if (!o || typeof o !== 'object') return undefined;
+      const r = o.playlistPanelVideoRenderer;
+      if (r && r.videoId && !seen.has(r.videoId)) {
+        seen.add(r.videoId);
+        const it = { type: 'video', id: r.videoId, url: `https://www.youtube.com/watch?v=${r.videoId}`, title: textOf(r.title), channel: textOf(r.longBylineText || r.shortBylineText),
+          duration: parseTime(textOf(r.lengthText)), views: 1e6, cover: `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg` };
+        it.score = score(it, '');
+        // nur, was nach einem normalen Song aussieht
+        if (it.duration >= 60 && it.duration <= 9 * 60 && it.score > 4) out.push(it);
+        return undefined;
+      }
+      return Object.values(o).forEach(visit);
+    };
+    visit(json);
+    return out;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Titel säubern: „(Official Audio)“ usw. weg, Interpret aus „Interpret - Titel“ oder dem Kanal */
 function split(it) {
   let title = String(it.title || '').replace(/\s*[([](official\s+)?(music\s+)?(audio|video|lyrics?|lyric video|visuali[sz]er|mv|hd|hq|4k)[^)\]]*[)\]]/gi, '').trim();
@@ -155,4 +192,4 @@ function label(it) {
   return head.length + tail.length > 100 ? `${head.slice(0, 99 - tail.length)}…${tail}` : head + tail;
 }
 
-module.exports = { search, best, score, parse, split, label, norm };
+module.exports = { search, best, related, score, parse, split, label, norm };

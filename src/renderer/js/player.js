@@ -34,7 +34,7 @@ export class Player extends EventTarget {
     this.shuffle = false;
     this.repeat = 'off';    // off | all | one
     this.volume = 0.8;
-    this.maxVolume = 2;
+    this.maxVolume = 3;
     this.radio = false; // nach einem einzelnen Song zufällig weiterspielen
     this.muted = false;
     this.crossfade = 0;     // Sekunden
@@ -115,6 +115,9 @@ export class Player extends EventTarget {
     node.connect(this.revIn);
     this.revIn.connect(this.reverb).connect(this.revWet).connect(this.master);
     this.eqOut = node;
+    // Über 100 %: erst verdichten, dann verstärken – so wird es wirklich lauter, statt nur am Begrenzer zu kleben
+    this.loud = ctx.createDynamicsCompressor();
+    this.loud.connect(this.master);
     this.wire();
     // Begrenzer am Ende: macht bei über 100 % lauter, ohne hart zu übersteuern; darunter greift er nicht
     this.limiter = ctx.createDynamicsCompressor();
@@ -172,8 +175,8 @@ export class Player extends EventTarget {
       this.comp.ratio.value = 4;
       this.comp.attack.value = 0.01;
       this.comp.release.value = 0.3;
-      this.eqOut.connect(this.comp).connect(this.master);
-    } else this.eqOut.connect(this.master);
+      this.eqOut.connect(this.comp).connect(this.loud);
+    } else this.eqOut.connect(this.loud);
   }
   setNormalize(on) {
     this.normalize = !!on;
@@ -196,15 +199,31 @@ export class Player extends EventTarget {
     this.pre.gain.setTargetAtTime(Math.pow(10, -peak * 0.75 / 20), t, 0.03);
   }
   applyVolume() {
-    // bis 100 % quadratisch (gefühlt gleichmäßig), darüber verstärkt bis 3-fach
-    const v = this.muted ? 0 : this.volume <= 1 ? this.volume * this.volume : 1 + (this.volume - 1) * 2;
+    // bis 100 % quadratisch (gefühlt gleichmäßig), darüber verstärkt bis 6-fach (300 %)
+    const v = this.muted || this.remote ? 0 : this.volume <= 1 ? this.volume * this.volume : 1 + (this.volume - 1) * 2.5;
     const boost = this.normalize ? 1.5 : 1;
-    if (this.ctx) this.master.gain.setTargetAtTime(v * boost, this.ctx.currentTime, 0.02);
+    if (this.ctx) {
+      const t = this.ctx.currentTime;
+      const over = Math.max(0, this.volume - 1);
+      this.loud.threshold.setTargetAtTime(over ? -6 - over * 9 : 0, t, 0.05);
+      this.loud.ratio.setTargetAtTime(1 + over * 1.5, t, 0.05);
+      this.loud.knee.value = 10;
+      this.loud.attack.value = 0.005;
+      this.loud.release.value = 0.25;
+      this.master.gain.setTargetAtTime(v * boost, t, 0.02);
+    }
     else for (const d of this.decks) d.el.volume = Math.min(1, v);
   }
   setVolume(v) {
     this.volume = Math.max(0, Math.min(this.maxVolume, Math.round(v * 100) / 100));
     if (this.volume > 0) this.muted = false;
+    this.applyVolume();
+    this.emit('volume');
+  }
+  /** Discord-Bot spielt mit: hier stumm, Zeit und Warteschlange laufen weiter */
+  setRemote(on) {
+    if (!!on === !!this.remote) return;
+    this.remote = !!on;
     this.applyVolume();
     this.emit('volume');
   }
