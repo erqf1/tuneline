@@ -2,6 +2,7 @@
 import { h, $, showMenu, prompt, confirm, toast } from './ui.js';
 import { icon, svg } from './icons.js';
 import * as X from './extras.js';
+import * as DC from './discord.js';
 import {
   S, api, t, songOf, titleOf, artistOf, albumOf, coverUrl, fmtTime, fmtTotal, cmp, hueFor, albums, artists,
   sortAlbumTracks, matches, albumKey, baseName,
@@ -266,13 +267,17 @@ function sortHead(key, label, opts, cls = `c-${key}`) {
 }
 
 // ---------------------------------------------------------------- Kacheln (Alben, Interpreten)
-function card({ cover, round, title, sub, onOpen, getPaths, menuItems }) {
+function card({ cover, round, title, sub, onOpen, getPaths, menuItems, shuffle }) {
   const play = h('button', { class: 'card-play', title: t('play'), html: svg('play', 20), onclick: (e) => {
     e.stopPropagation();
     A.play(getPaths(), 0);
   } });
+  const mix = shuffle ? h('button', { class: 'card-shuffle', title: t('shufflePlay'), html: svg('shuffle', 16), onclick: (e) => {
+    e.stopPropagation();
+    A.shufflePlay(getPaths());
+  } }) : null;
   const el = h('div', { class: `card ${round ? 'round' : ''}`, tabindex: '0', onclick: onOpen },
-    h('div', { class: 'card-cover' }, cover, play),
+    h('div', { class: 'card-cover' }, cover, mix, play),
     h('div', { class: 'card-title', text: title }),
     h('div', { class: 'card-sub', text: sub }));
   el.addEventListener('keydown', (e) => {
@@ -307,6 +312,17 @@ function artistCard(a) {
   return card({
     cover: coverEl(a.cover || a.name, 168, { round: true }), round: true, title: a.name, sub: t('songsN', { n: a.songs.length }),
     onOpen: () => A.open('artist', a.key), getPaths: () => sortAlbumTracks(a.songs).map((s) => s.path),
+  });
+}
+function playlistCard(pl) {
+  const rows = pl.paths.map((p) => ({ path: p, song: songOf(p) }));
+  const m = mosaic(rows);
+  m.classList.remove('hero');
+  m.style.width = '';
+  m.style.height = '';
+  return card({
+    cover: m, title: pl.name, sub: t('songsN', { n: pl.paths.length }), shuffle: true,
+    onOpen: () => A.open('playlist', pl.id), getPaths: () => pl.paths.slice(),
   });
 }
 function grid(list) {
@@ -357,8 +373,12 @@ function emptyLibrary() {
 function viewHome() {
   const root = h('div', { class: 'page' });
   const hour = new Date().getHours();
-  root.append(h('div', { class: 'view-head' }, h('div', { class: 'vh-text' }, h('h1', { text: t(hour < 11 ? 'goodMorning' : hour < 18 ? 'goodDay' : 'goodEvening') }),
-    h('div', { class: 'vh-sub', text: `${t('songsN', { n: S.songs.length })} · ${t('albumsN', { n: albums().length })} · ${fmtTotal(sumDuration(S.songs))}` }))));
+  const allPaths = () => S.songs.filter((x) => !x.missing).map((x) => x.path);
+  root.append(h('div', { class: 'view-head home-head' }, h('div', { class: 'vh-text' }, h('h1', { text: t(hour >= 5 && hour < 11 ? 'goodMorning' : hour >= 11 && hour < 18 ? 'goodDay' : 'goodEvening') }),
+    h('div', { class: 'vh-sub', text: `${t('songsN', { n: S.songs.length })} · ${t('albumsN', { n: albums().length })} · ${fmtTotal(sumDuration(S.songs))}` })),
+  S.songs.length ? h('div', { class: 'vh-actions' },
+    h('button', { class: 'btn primary', onclick: () => A.shufflePlay(allPaths()) }, icon('shuffle', 16), t('shuffleAll')),
+    h('button', { class: 'btn', onclick: () => A.play(sorted(S.songs.filter((x) => !x.missing)).map((x) => x.path), 0) }, icon('play', 16), t('playAll'))) : null));
   const recentSongs = S.songs.filter((s) => s.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed);
   const recentAlbums = [];
   const seen = new Set();
@@ -374,6 +394,8 @@ function viewHome() {
   const add = (x) => x && root.append(x);
   add(shelf(t('recentlyPlayed'), recentAlbums.map((k) => byKey.get(k)).filter(Boolean).map(albumCard), () => A.open('recent')));
   add(shelf(t('newlyAdded'), all.sort((a, b) => b.added - a.added).slice(0, 12).map(albumCard), () => A.open('albums')));
+  const pls = (S.playlists || []).filter((pl) => pl.paths && pl.paths.length);
+  add(shelf(t('playlists'), pls.map(playlistCard), null));
   const top = S.songs.filter((s) => s.plays).sort((a, b) => b.plays - a.plays).slice(0, 8);
   if (top.length) {
     root.append(h('section', { class: 'shelf' }, h('div', { class: 'shelf-head' }, h('h2', { text: t('mostPlayed') }), h('button', { class: 'link', text: t('showAll'), onclick: () => A.open('top') })),
@@ -507,7 +529,7 @@ export function render() {
   const v = S.view;
   const keepScroll = current && current.kind === v.kind && current.key === v.key ? (scroll ? scroll.scrollTop : 0) : 0;
   let page;
-  if (!S.songs.length && !['playlist'].includes(v.kind)) page = emptyLibrary();
+  if (!S.songs.length && !['playlist', 'discord'].includes(v.kind)) page = emptyLibrary();
   else if (v.kind === 'home') page = viewHome();
   else if (v.kind === 'songs' || v.kind === 'liked' || v.kind === 'recent' || v.kind === 'top') page = viewSongs(v.kind);
   else if (v.kind === 'albums') page = viewAlbums();
@@ -516,7 +538,10 @@ export function render() {
   else if (v.kind === 'artist') page = viewArtist(v.key);
   else if (v.kind === 'playlist') page = viewPlaylist(v.key);
   else if (v.kind === 'stats') page = X.viewStats(header, coverEl);
+  else if (v.kind === 'discord') page = DC.view();
   else page = viewHome();
+  // Einblenden nur beim Wechsel der Ansicht, nicht bei jedem Neuzeichnen
+  if (!(current && current.kind === v.kind && current.key === v.key)) page.classList.add('enter');
   const sc = h('div', { class: 'scroll' }, page);
   main.replaceChildren(sc);
   current = { kind: v.kind, key: v.key };

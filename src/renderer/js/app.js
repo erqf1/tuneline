@@ -8,6 +8,7 @@ import {
 } from './state.js';
 import * as V from './views.js';
 import * as N from './nowplaying.js';
+import * as DC from './discord.js';
 import * as D from './dialogs.js';
 import * as X from './extras.js';
 
@@ -21,23 +22,35 @@ let dragDepth = 0;
 // ---------------------------------------------------------------- Einstellungen
 function withDefaults(s) {
   const lang = (navigator.language || 'en').slice(0, 2);
-  return {
+  const out = {
     language: ['en', 'de', 'es', 'fr', 'it', 'pt', 'nl', 'pl', 'tr', 'ru', 'ja', 'zh'].includes(lang) ? lang : 'en',
     mode: 'system', look: 'standard', accent: '#84cc16',
     volume: 0.8, shuffle: false, repeat: 'off', crossfade: 0, normalize: false, resume: true,
     eq: { on: false, preset: 'flat', gains: EQ_PRESETS.flat.slice() },
-    sort: { key: 'added', dir: -1 }, albumSort: 'name', visual: 'bars', showQueue: false,
+    sort: { key: 'added', dir: -1 }, albumSort: 'name', visual: 'off', showQueue: false,
     dlFormat: 'mp3', dlWhole: true, dlDir: '', view: { kind: 'home', key: null }, state: null,
+    nowLayout: 'center', autoplay: true, motion: true,
     ...s,
   };
+  // 1.3: Visualizer ist neu und standardmäßig aus (alte Balken gibt es nicht mehr)
+  if (!out.vis13) {
+    out.visual = 'off';
+    out.vis13 = true;
+  }
+  return out;
 }
 function theme() {
   const dark = S.settings.mode === 'dark' || (S.settings.mode === 'system' && S.info.dark);
   applyTheme(S.settings.accent, dark, S.settings.look);
+  document.documentElement.dataset.motion = S.settings.motion === false ? 'off' : 'on';
 }
 
 // ---------------------------------------------------------------- Aktionen (auch für Ansichten und Dialoge)
 const actions = {
+  updateBotDot: () => {
+    const d = $('#bot-dot');
+    if (d) d.classList.toggle('on', !!(S.bot && S.bot.status === 'online'));
+  },
   saveSettings: () => saveSettings(),
   theme,
   logo: logoSvg,
@@ -83,6 +96,7 @@ V.setActions(actions);
 N.setActions(actions);
 D.setActions(actions);
 X.setActions(actions);
+DC.setActions(actions);
 
 function open(kind, key = null) {
   const cur = S.view;
@@ -197,7 +211,8 @@ function renderSide() {
       navItem('liked', t('liked'), 'heart'),
       navItem('recent', t('recent'), 'clock'),
       navItem('top', t('mostPlayed'), 'fire'),
-      navItem('stats', t('stats'), 'chart')),
+      navItem('stats', t('stats'), 'chart'),
+      h('div', { class: 'nav-bot' }, navItem('discord', 'Discord', 'discord'), h('i', { id: 'bot-dot', class: `bot-dot ${S.bot && S.bot.status === 'online' ? 'on' : ''}` }))),
     h('div', { class: 'nav-title' }, h('span', { text: t('playlists') }),
       h('button', { class: 'icon-btn small', title: t('newPlaylist'), html: svg('plus', 16), onclick: async () => {
         const name = await prompt(t('newPlaylist'), t('playlistName'), '', { okLabel: t('create'), cancelLabel: t('cancel') });
@@ -211,17 +226,6 @@ function renderSide() {
     busy || '',
     h('div', { class: 'side-foot' },
       h('button', { class: 'nav', onclick: () => D.openDownload() }, icon('download', 18), h('span', { text: t('downloadLink') })),
-      h('button', { class: 'nav', onclick: (e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        showMenu([
-          { label: t('importFiles'), shortcut: 'Ctrl+O', run: importFiles },
-          { label: t('importFolder'), run: async () => {
-            const dirs = await api.openDialog({ title: t('importFolder'), folders: true });
-            if (dirs.length) api.importPaths(dirs);
-          } },
-          { label: t('addMusicFolder'), run: () => api.addFolder() },
-        ], r.left, r.top - 4);
-      } }, icon('plus', 18), h('span', { text: t('import') })),
       h('button', { class: 'nav', onclick: () => D.openSettings() }, icon('settings', 18), h('span', { text: t('settings') }))));
 }
 
@@ -331,7 +335,7 @@ function renderQueue() {
 // ---------------------------------------------------------------- Player-Leiste
 let seekDrag = false;
 function buildBar() {
-  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 1, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
+  const vol = h('input', { id: 'vol', type: 'range', min: 0, max: 2, step: 0.01, value: P.volume, title: t('volume'), oninput: (e) => {
     P.setVolume(Number(e.target.value));
     S.settings.volume = P.volume;
     saveSettings();
@@ -378,7 +382,8 @@ function buildBar() {
       h('button', { class: 'icon-btn', title: `${t('nowPlaying')} (N)`, onclick: () => (N.isOpen() ? N.close() : N.open()) }, icon('expand', 17))));
   // Klick auf eine freie Stelle der Leiste: Jetzt läuft auf/zu (wie der Knopf rechts)
   $('#bar').addEventListener('click', (e) => {
-    if (e.target.closest('button, input, a, select')) return;
+    // composedPath statt closest: Knöpfe tauschen beim Klick ihr Symbol aus, dann hängt e.target nicht mehr im Knopf
+    if (e.composedPath().some((el) => el instanceof Element && el.matches('button, input, a, select, .seek-row'))) return;
     if (N.isOpen()) N.close();
     else if (P.path) N.open();
   });
@@ -699,7 +704,17 @@ async function main() {
   S.info = await api.info();
   S.settings = withDefaults(await api.getSettings());
   theme();
+  DC.init();
   P.setVolume(S.settings.volume);
+  // Nach einem einzelnen Song: zufällige Songs, die nicht gerade erst liefen
+  P.pickRandom = (queue, n) => {
+    if (S.settings.autoplay === false) return [];
+    const recent = new Set(queue.slice(-60));
+    const pool = S.songs.filter((x) => !x.missing && !recent.has(x.path));
+    const out = [];
+    while (pool.length && out.length < n) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0].path);
+    return out;
+  };
   P.shuffle = !!S.settings.shuffle;
   P.repeat = S.settings.repeat;
   P.crossfade = S.settings.crossfade;
@@ -759,7 +774,7 @@ async function main() {
   }
   openFiles(await api.initialFiles());
   if (S.info.selfTest) {
-    window.__tl = { X, S, P, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
+    window.__tl = { X, S, P, t, DC, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
   }
 }
 

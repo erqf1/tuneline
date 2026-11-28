@@ -9,7 +9,7 @@ const { ffmpegPath, run } = require('../src/tools');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = async function selftest(win, dir, { lib, app }) {
+module.exports = async function selftest(win, dir, { lib, app, getBot }) {
   const results = [];
   const check = (name, ok, extra = '') => {
     results.push({ name, ok: !!ok });
@@ -199,6 +199,40 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     await sleep(900);
     check('Jetzt läuft öffnet', await js('!!document.querySelector("#now .now-cover img")'));
     await shot('05-jetzt-laeuft');
+    check('Visualizer ist standardmäßig aus', await js('document.querySelector("#now").dataset.vis === "off"'));
+    await js('__tl.S.settings.nowLayout = "corner"; __tl.S.settings.nowSide = "lyrics"; __tl.N.close()');
+    await sleep(300);
+    await js('__tl.N.open()');
+    await sleep(700);
+    check('Anordnung unten links', await js('(() => { const r = document.querySelector("#now .now-cover").getBoundingClientRect(); return document.querySelector("#now").dataset.layout === "corner" && r.left < 120 && r.bottom > innerHeight - 260 && document.querySelector("#now .side-seg").getBoundingClientRect().left < 120; })()'), await js('JSON.stringify([document.querySelector("#now .now-panel").getBoundingClientRect(), document.querySelector("#now .side-seg").getBoundingClientRect().left])'));
+    await shot('05b-jetzt-laeuft-ecke');
+    await js('__tl.S.settings.nowLayout = "center"; __tl.S.settings.nowSide = "next"; __tl.S.settings.visual = "pulse"; __tl.N.close()');
+    await sleep(300);
+    const many = await js('__tl.S.songs.map((s) => s.path)');
+    const big = [];
+    for (let k = 0; k < 6; k++) big.push(...many);
+    await js(`__tl.P.playList(${JSON.stringify(big)}, 0)`);
+    await js('__tl.N.open()');
+    await sleep(900);
+    check('Als Nächstes zeigt alle Songs (nicht nur 12)', await js(`document.querySelectorAll("#now .next-item").length === ${big.length - 1}`), await js('String(document.querySelectorAll("#now .next-item").length)'));
+    check('Leuchten-Visualizer pulsiert', await js('document.querySelector("#now").dataset.vis === "pulse" && !!document.querySelector("#now .now-cover").style.getPropertyValue("--pulse")'));
+    await shot('05c-jetzt-laeuft-leuchten');
+    await js('__tl.S.settings.visual = "off"; __tl.N.close()');
+    await sleep(300);
+    await js('document.querySelector("#b-play svg").dispatchEvent(new MouseEvent("click", { bubbles: true }))');
+    await sleep(300);
+    check('Klick auf Play öffnet Jetzt läuft nicht', await js('!document.querySelector("#now")'));
+    await js('document.querySelector("#b-shuffle svg").dispatchEvent(new MouseEvent("click", { bubbles: true })); document.querySelector("#b-shuffle svg") && document.querySelector("#b-shuffle").click()');
+    await sleep(200);
+    check('Klick auf Mischen öffnet Jetzt läuft nicht', await js('!document.querySelector("#now")'));
+    await js('__tl.P.setVolume(1.6)');
+    check('Lautstärke über 100 %', await js('__tl.P.volume === 1.6 && Math.abs(__tl.P.master.gain.value) >= 0 && __tl.P.limiter.ratio.value === 20'));
+    await js('__tl.P.setVolume(0.8)');
+    await js(`__tl.P.repeat = "off"; __tl.P.playList([${JSON.stringify(many[0])}], 0)`);
+    await sleep(300);
+    await js('__tl.P.next(true)');
+    await sleep(300);
+    check('Nach einem einzelnen Song geht es zufällig weiter', await js(`__tl.P.queue.length > 1 && __tl.P.pos === 1 && __tl.P.path !== ${JSON.stringify(many[0])}`));
     await js('__tl.N.close(); __tl.P.pause()');
 
     // ---- Lieblingssongs, Playlists, M3U
@@ -274,6 +308,10 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     await js('__tl.open("home")');
     await sleep(400);
     check('Startseite mit Regalen', await js('document.querySelectorAll(".shelf").length >= 2'));
+    check('Startseite: Alle mischen und Playlist mit Mischen-Knopf', await js('document.querySelectorAll(".home-head .vh-actions .btn").length === 2 && !!document.querySelector(".card .card-shuffle")'));
+    check('Kein doppelter Knopf „Musik hinzufügen“', await js('document.querySelectorAll(".side-foot .nav").length === 2'));
+    const hr = new Date().getHours();
+    check('Begrüßung passt zur Uhrzeit', await js(`document.querySelector(".home-head h1").textContent === __tl.t(${hr} >= 5 && ${hr} < 11 ? "goodMorning" : ${hr} >= 11 && ${hr} < 18 ? "goodDay" : "goodEvening")`));
     await shot('07-start');
     await js('__tl.S.settings.mode = "light"; __tl.theme()');
     await sleep(200);
@@ -288,15 +326,18 @@ module.exports = async function selftest(win, dir, { lib, app }) {
     await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
     await js('void __tl.D.openDownload()');
     await sleep(300);
-    check('Musik holen: drei Reiter', await js('document.querySelectorAll(".get-tabs button").length === 3'));
+    check('Musik holen: vier Reiter mit Playlist', await js('document.querySelectorAll(".get-tabs button").length === 4 && !!document.querySelector(".get-tabs button[data-id=playlist]")'));
     await js('document.querySelector(".get-tabs button[data-id=files]").click()');
     await sleep(100);
     check('Musik holen: Dateien importieren', await js('!!document.querySelector(".get-files")'));
     await js('document.querySelector(".get-tabs button[data-id=search]").click()');
     await sleep(100);
-    await js('document.querySelectorAll(".get-pane .seg button")[1].click()');
+    check('Suche nur YouTube, ohne Spotify-Schlüssel', await js('!document.querySelector(".get-key") && ![...document.querySelectorAll(".get-pane button")].some((b) => b.textContent === "Spotify") && !/Daft Punk/.test(document.querySelector(".get-pane input").placeholder)'));
+    await js('document.querySelector(".get-tabs button[data-id=playlist]").click()');
     await sleep(100);
-    check('Spotify ohne Schlüssel zeigt die Anleitung', await js('!document.querySelector(".get-key").classList.contains("hidden")'));
+    check('Playlist-Reiter mit Link-Feld', await js('!!document.querySelector(".get-pane input") && document.querySelector(".get-pane input").placeholder.includes("spotify")'));
+    await js('document.querySelector(".get-tabs button[data-id=search]").click()');
+    await sleep(100);
     await shot('13-musik-holen');
     await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
     await js('void __tl.D.openSettings("library")');
@@ -359,6 +400,37 @@ module.exports = async function selftest(win, dir, { lib, app }) {
       check('Fernbedienung: Link in die App', page.includes('tuneline://connect'));
       await js('__tl.X.stopRemote()');
     }
+    // ---- Discord-Bot (ohne echten Server)
+    await js('__tl.open("discord")');
+    await sleep(700);
+    check('Bot-Dashboard zeigt die Einrichtung', await js('!!document.querySelector(".dc-setup") && document.querySelectorAll(".dc-steps li").length === 4'));
+    await shot('16-discord-einrichten');
+    const bot = getBot();
+    const bs = bot.session('test-guild');
+    const song = lib.songs.find((x) => x.title === 'Morgen');
+    const btr = bot.localTrack(song, 'Test');
+    bs.current = btr;
+    bot.startStream(bs, btr, 2);
+    await sleep(2500);
+    const resource = bs.player.state.resource;
+    check('Bot: FFmpeg liefert Opus für Discord', !!resource && resource.playStream.readableLength > 0, resource ? String(resource.playStream.readableLength) : String(bs.player.state.status));
+    bs.mode = 'sync';
+    bs.channelId = 'test';
+    const other = lib.songs.find((x) => x.path !== song.path && !x.missing);
+    bot.sync({ path: other.path, time: 4, playing: true, title: 'Regen' });
+    await sleep(300);
+    check('Bot: Sync übernimmt Song und Stelle von Tuneline', bs.current && bs.current.path === other.path && Math.abs(bot.elapsed(bs) - 4) < 1.5);
+    bot.sync({ path: other.path, time: 4.4, playing: false });
+    check('Bot: Sync pausiert mit', bs.paused === true);
+    bot.destroySession(bs);
+    bot.sessions.delete('test-guild');
+    bs.channelId = null;
+    await bot.start('MTAwMDAwMDAwMDAwMDAwMDAw.Gabcde.falsches-token-zum-testen-1234567890abcdef');
+    check('Bot: falsches Token wird erkannt', bot.status === 'error' && bot.error === 'badToken', `${bot.status} ${bot.error}`);
+    await sleep(300);
+    check('Dashboard meldet das falsche Token', await js('!!document.querySelector(".dc-setup .dc-warn")'));
+    await bot.stop();
+    await js('__tl.open("home")');
     const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
     check('Songtext von LRCLIB (Netz)', !!(ly && (ly.synced || ly.offline)), ly && ly.offline ? 'offline' : '');
     const errors = await js('window.__errors || []');

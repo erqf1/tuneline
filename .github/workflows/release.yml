@@ -42,6 +42,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: npm ci
+      # Discord-Sprachverschlüsselung (DAVE) ist nativ: auf dem Mac auch die Intel-Variante mitnehmen
+      - name: davey für Intel-Macs
+        if: runner.os == 'macOS'
+        run: npm install --no-save --force @snazzah/davey-darwin-x64@0.1.12
       # .pacman braucht bsdtar (libarchive-tools), das auf ubuntu-latest nicht
       # vorinstalliert ist.
       - if: runner.os == 'Linux'

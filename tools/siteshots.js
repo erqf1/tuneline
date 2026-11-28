@@ -71,7 +71,33 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     await js('__tl.N.open()');
     await sleep(1800);
     await shot('now');
-    await js('__tl.N.close(); __tl.P.pause()');
+    await js('__tl.N.close()');
+    await sleep(400);
+    await js('__tl.S.settings.nowLayout = "corner"; __tl.S.settings.nowSide = "next"; __tl.S.settings.visual = "pulse"; __tl.N.open()');
+    await sleep(1800);
+    await shot('now-corner');
+    await js('__tl.N.close(); __tl.S.settings.nowLayout = "center"; __tl.S.settings.visual = "off"; __tl.P.pause()');
+    await sleep(400);
+    // Discord-Dashboard mit Beispieldaten (kein echter Bot nötig)
+    await js(`(() => {
+      const songs = __tl.S.songs.filter((s) => s.cover);
+      const tr = (s, who) => ({ id: s.path, title: s.title, artist: s.artist, duration: s.duration, cover: 'tune://app/cover/' + s.cover, requester: who });
+      const names = ['Mira', 'Jonas', 'Lea', 'Kai'];
+      const av = (n, c) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="' + c + '"/><text x="32" y="42" font-size="30" text-anchor="middle" fill="white" font-family="sans-serif">' + n[0] + '</text></svg>');
+      const cur = songs[3];
+      __tl.DC.demo({ status: 'online', error: '', invite: 'https://discord.com', syncing: true,
+        user: { id: '1', name: 'Tuneline', avatar: '' },
+        log: [{ kind: 'play', text: 'Mira: ' + songs[5].title, at: Date.now() - 60000 }, { kind: 'play', text: 'Jonas: ' + songs[8].album, at: Date.now() - 300000 }, { kind: 'join', text: 'Musik & Chillen', at: Date.now() - 900000 }, { kind: 'ready', text: 'Tuneline', at: Date.now() - 1000000 }],
+        guilds: [{ id: 'g', name: 'Freunde', icon: '', voice: [
+          { id: 'a', name: 'Musik & Chillen', members: names.map((n, i) => ({ name: n, avatar: av(n, ['#7c3aed', '#0ea5e9', '#f43f5e', '#f59e0b'][i]) })) },
+          { id: 'b', name: 'Zocken', members: [] }, { id: 'c', name: 'Lernen', members: [] }],
+          session: { channelId: 'a', mode: 'queue', paused: false, volume: 1, loop: 'all', index: 0, elapsed: 74, at: Date.now(), more: 0,
+            current: tr(cur, 'Mira'), queue: songs.slice(4, 12).map((s, i) => tr(s, names[i % 4])), history: [] } }] });
+      __tl.open('discord');
+    })()`);
+    await sleep(1500);
+    await shot('discord');
+    await js('__tl.P.pause()');
     await js('__tl.S.settings.eq = { on: true, preset: "bass", gains: [6,5,4,2,0,0,0,0,0,0] }; void __tl.D.openEq()');
     await shot('eq');
     await closeDialog();

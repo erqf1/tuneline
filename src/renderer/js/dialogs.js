@@ -60,6 +60,11 @@ export async function openSettings(tab = 'general') {
       e.currentTarget.parentElement.querySelectorAll('.swatch').forEach((s) => s.classList.remove('on'));
       e.currentTarget.classList.add('on');
     } })))),
+    check(t('setMotion'), S.settings.motion !== false, (v) => {
+      S.settings.motion = v;
+      saveSettings();
+      A.theme();
+    }),
     h('div', { class: 'opt' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.settings.discord, onchange: (e) => {
       S.settings.discord = e.target.checked;
       saveSettings();
@@ -93,6 +98,10 @@ export async function openSettings(tab = 'general') {
       S.settings.resume = v;
       saveSettings();
     }),
+    check(t('setAutoplay'), S.settings.autoplay !== false, (v) => {
+      S.settings.autoplay = v;
+      saveSettings();
+    }, t('autoplayHint')),
     h('div', { class: 'row-btns' },
       h('button', { class: 'btn', onclick: () => {
         if (close) close(1);
@@ -221,7 +230,6 @@ export async function openDownload(prefill = '', startTab = null) {
   dlOpen = true;
   if (!S.settings.dlDir) S.settings.dlDir = await api.defaultDownloadDir();
   let tab = startTab || (prefill ? 'link' : S.settings.getTab || 'search');
-  let source = S.settings.getSource || 'youtube';
   let fmt = S.settings.dlFormat || 'mp3';
   let running = false;
   let results = [];      // aktuelle Trefferliste
@@ -320,46 +328,15 @@ export async function openDownload(prefill = '', startTab = null) {
   const searchPane = () => {
     const input = h('input', { class: 'input', placeholder: t('getSearchPh'), spellcheck: 'false', type: 'search' });
     const out = h('div', { class: 'get-out' });
-    const srcSeg = h('div', { class: 'seg' }, [['youtube', 'YouTube'], ['spotify', 'Spotify']].map(([v, l]) => h('button', { class: v === source ? 'on' : '', text: l, onclick: (e) => {
-      source = v;
-      S.settings.getSource = v;
-      saveSettings();
-      e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
-      showKeyHint();
-      if (input.value.trim()) go();
-    } })));
-    const keyBox = h('div', { class: 'get-key hidden' });
-    const showKeyHint = () => {
-      const need = source === 'spotify' && !(S.settings.spotifyId && S.settings.spotifySecret);
-      keyBox.classList.toggle('hidden', !need);
-      if (!need) return;
-      const id = h('input', { class: 'input', placeholder: 'Client ID', spellcheck: 'false', value: S.settings.spotifyId || '' });
-      const sec = h('input', { class: 'input', placeholder: 'Client Secret', spellcheck: 'false', type: 'password', value: S.settings.spotifySecret || '' });
-      keyBox.replaceChildren(
-        h('p', { class: 'hint', text: t('spotifyKeyHint') }),
-        h('a', { class: 'link', text: 'developer.spotify.com/dashboard', onclick: () => api.openExternal('https://developer.spotify.com/dashboard') }),
-        h('div', { class: 'two' }, id, sec),
-        h('button', { class: 'btn small', text: t('save'), onclick: () => {
-          S.settings.spotifyId = id.value.trim();
-          S.settings.spotifySecret = sec.value.trim();
-          saveSettings(true);
-          showKeyHint();
-          if (input.value.trim()) go();
-        } }));
-    };
     const go = async () => {
       const q = input.value.trim();
       if (!q || running) return;
-      if (source === 'spotify' && !(S.settings.spotifyId && S.settings.spotifySecret)) return showKeyHint();
       out.replaceChildren(h('p', { class: 'hint', text: t('getSearching') }));
       log.classList.add('hidden');
-      const r = await api.search(q, source);
+      const r = await api.search(q, 'youtube');
       if (!r.ok) {
-        out.replaceChildren(h('p', { class: 'hint', text: r.error === 'spotifyKey' ? t('spotifyKeyBad') : t('getSearchFailed') }));
-        if (r.error === 'spotifyKey') {
-          S.settings.spotifySecret = '';
-          showKeyHint();
-        } else if (r.error) log.textContent = r.error, log.classList.remove('hidden');
+        out.replaceChildren(h('p', { class: 'hint', text: t('getSearchFailed') }));
+        if (r.error) log.textContent = r.error, log.classList.remove('hidden');
         return;
       }
       results = r.items;
@@ -372,11 +349,10 @@ export async function openDownload(prefill = '', startTab = null) {
       }
     });
     setTimeout(() => input.focus(), 0);
-    showKeyHint();
     return h('div', {},
       h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary need-idle', text: t('search'), onclick: go })),
-      h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('getSource') }), srcSeg, h('div', { class: 'spacer' }), h('span', { class: 'lbl', text: t('format') }), fmtSeg()),
-      keyBox, out);
+      h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('getSourceYt') }), h('div', { class: 'spacer' }), h('span', { class: 'lbl', text: t('format') }), fmtSeg()),
+      out);
   };
 
   // ---- Reiter: Link (YouTube, SoundCloud …, Spotify, direkte MP3)
@@ -433,6 +409,61 @@ export async function openDownload(prefill = '', startTab = null) {
       out);
   };
 
+  // ---- Reiter: Playlist importieren (Spotify, YouTube, SoundCloud oder M3U-Datei)
+  const playlistPane = () => {
+    const url = h('input', { class: 'input', placeholder: t('getPlaylistPh'), spellcheck: 'false' });
+    const out = h('div', { class: 'get-out' });
+    const go = async () => {
+      const link = url.value.trim();
+      if (!/^https?:\/\//i.test(link)) {
+        url.focus();
+        status.textContent = t('dlNeedLink');
+        return;
+      }
+      if (running) return;
+      log.classList.add('hidden');
+      status.textContent = t('getChecking');
+      const kind = await api.resolveLink(link);
+      if (!kind.ok) return fail(t('dlFailed'), kind.error);
+      if (kind.kind === 'spotify') {
+        status.textContent = '';
+        listTitle = kind.title || 'Spotify';
+        results = kind.items;
+        out.replaceChildren(h('div', { class: 'pl-head' }, h('b', { text: listTitle }), h('span', { class: 'sub', text: t('songsN', { n: results.length }) })),
+          h('div', { class: 'w-actions' }, h('button', { class: 'btn primary need-idle', onclick: () => fetchItems(results, listTitle) }, icon('download', 15), t('getPlaylistAll', { n: results.length }))),
+          resultList(results, { playlist: listTitle }));
+        return;
+      }
+      setBusy(true);
+      bar.classList.remove('hidden');
+      bar.firstChild.style.width = '0%';
+      status.textContent = t('dlStarting');
+      const r = await api.download({ url: link, format: fmt, wholeList: true, dir: S.settings.dlDir });
+      setBusy(false);
+      if (r.ok) {
+        bar.firstChild.style.width = '100%';
+        status.textContent = t('dlDone', { n: r.files.length });
+        url.value = '';
+      } else fail(t('dlFailed'), [r.error, r.log].filter(Boolean).join('\n\n'));
+    };
+    url.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        go();
+      }
+    });
+    setTimeout(() => url.focus(), 0);
+    return h('div', {},
+      h('label', { class: 'field' }, h('span', { text: t('getPlaylistLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary need-idle', text: t('getPlaylistGo'), onclick: go }))),
+      h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('format') }), fmtSeg(), h('div', { class: 'spacer' }),
+        h('button', { class: 'btn small', onclick: async () => {
+          const r = await api.importM3u();
+          if (r) status.textContent = t('getM3uDone', { name: r.name || '' });
+        } }, icon('file', 14), t('importM3u'))),
+      h('p', { class: 'hint', text: t('getPlaylistHint') }),
+      out);
+  };
+
   // ---- Reiter: Dateien
   const filesPane = () => h('div', { class: 'get-files' },
     h('div', { class: 'get-drop', html: svg('file', 34) }, h('b', { text: t('getFilesTitle') }), h('span', { text: t('getFilesText') })),
@@ -460,9 +491,9 @@ export async function openDownload(prefill = '', startTab = null) {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
     status.textContent = '';
     log.classList.add('hidden');
-    pane.replaceChildren(id === 'search' ? searchPane() : id === 'link' ? linkPane() : filesPane());
+    pane.replaceChildren(id === 'search' ? searchPane() : id === 'link' ? linkPane() : id === 'playlist' ? playlistPane() : filesPane());
   };
-  for (const [id, label, ic] of [['search', t('getSearch'), 'search'], ['link', t('getLink'), 'link'], ['files', t('getFiles'), 'file']]) {
+  for (const [id, label, ic] of [['search', t('getSearch'), 'search'], ['link', t('getLink'), 'link'], ['playlist', t('getPlaylist'), 'list'], ['files', t('getFiles'), 'file']]) {
     tabs.append(h('button', { 'data-id': id, onclick: () => show(id) }, icon(ic, 14), label));
   }
   show(tab);

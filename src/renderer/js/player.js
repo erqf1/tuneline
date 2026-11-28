@@ -34,6 +34,8 @@ export class Player extends EventTarget {
     this.shuffle = false;
     this.repeat = 'off';    // off | all | one
     this.volume = 0.8;
+    this.maxVolume = 2;
+    this.radio = false; // nach einem einzelnen Song zufällig weiterspielen
     this.muted = false;
     this.crossfade = 0;     // Sekunden
     this.counted = false;   // dieser Durchlauf schon als „gehört“ gezählt
@@ -114,7 +116,14 @@ export class Player extends EventTarget {
     this.revIn.connect(this.reverb).connect(this.revWet).connect(this.master);
     this.eqOut = node;
     this.wire();
-    this.master.connect(this.analyser);
+    // Begrenzer am Ende: macht bei über 100 % lauter, ohne hart zu übersteuern; darunter greift er nicht
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -1;
+    this.limiter.knee.value = 0;
+    this.limiter.ratio.value = 20;
+    this.limiter.attack.value = 0.002;
+    this.limiter.release.value = 0.12;
+    this.master.connect(this.limiter).connect(this.analyser);
     this.analyser.connect(ctx.destination);
     for (const d of this.decks) {
       d.src = ctx.createMediaElementSource(d.el);
@@ -187,13 +196,14 @@ export class Player extends EventTarget {
     this.pre.gain.setTargetAtTime(Math.pow(10, -peak * 0.75 / 20), t, 0.03);
   }
   applyVolume() {
-    const v = this.muted ? 0 : this.volume * this.volume; // gefühlt gleichmäßiger
+    // bis 100 % quadratisch (gefühlt gleichmäßig), darüber verstärkt bis 3-fach
+    const v = this.muted ? 0 : this.volume <= 1 ? this.volume * this.volume : 1 + (this.volume - 1) * 2;
     const boost = this.normalize ? 1.5 : 1;
     if (this.ctx) this.master.gain.setTargetAtTime(v * boost, this.ctx.currentTime, 0.02);
     else for (const d of this.decks) d.el.volume = Math.min(1, v);
   }
   setVolume(v) {
-    this.volume = Math.max(0, Math.min(1, v));
+    this.volume = Math.max(0, Math.min(this.maxVolume, Math.round(v * 100) / 100));
     if (this.volume > 0) this.muted = false;
     this.applyVolume();
     this.emit('volume');
@@ -295,6 +305,7 @@ export class Player extends EventTarget {
   /** Liste abspielen ab index; beim Mischen kommt der gewählte Song zuerst */
   playList(paths, index = 0) {
     if (!paths.length) return;
+    this.radio = paths.length === 1;
     index = Math.max(0, Math.min(paths.length - 1, index));
     if (this.shuffle) {
       const first = paths[index];
@@ -377,6 +388,14 @@ export class Player extends EventTarget {
 
   next(auto = false) {
     if (!this.queue.length) return;
+    if (this.pos >= this.queue.length - 1 && this.radio && this.repeat !== 'all' && this.pickRandom) {
+      // Einzelner Song zu Ende: zufällige Songs anhängen und weiter
+      const more = this.pickRandom(this.queue, 25);
+      if (more.length) {
+        this.queue.push(...more);
+        if (this.original) this.original.push(...more);
+      }
+    }
     if (this.pos < this.queue.length - 1) this.pos++;
     else if (this.repeat === 'all' || !auto) this.pos = 0;
     else {

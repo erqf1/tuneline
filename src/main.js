@@ -2,7 +2,7 @@
 
 // Tuneline - Hauptprozess: Fenster, Bibliothek, Dateien für den Player, Tags, Downloads und Updates.
 // Abspielen, Warteschlange, Equalizer und alle Ansichten leben im Renderer.
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, nativeImage, net, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, nativeImage, net, protocol, safeStorage } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -415,6 +415,95 @@ ipcMain.handle('dl:cancel', () => {
   dl.cancel();
 });
 
+// ---------------------------------------------------------------- Discord-Bot (läuft in Tuneline, Token verschlüsselt in bot.json)
+let bot = null;
+const botFile = () => userFile('bot.json');
+function botToken() {
+  const j = readJson(botFile(), {});
+  if (!j.token) return '';
+  try {
+    if (j.enc) return safeStorage.decryptString(Buffer.from(j.token, 'base64'));
+    return Buffer.from(j.token, 'base64').toString('utf8');
+  } catch {
+    return '';
+  }
+}
+function getBot() {
+  if (bot) return bot;
+  const { TuneBot } = require('./dist/bot.js');
+  bot = new TuneBot({
+    ffmpeg: () => require('./tools').ffmpegPath(),
+    ytdlp: async () => {
+      await dl.setup(() => {});
+      return dl.bin;
+    },
+    spotify: { parseLink: spotify.parseLink, resolve: (u) => spotify.resolve(net, u, settings.spotifyId, settings.spotifySecret) },
+    library: () => ({ songs: lib.songs, playlists: lib.playlists }),
+    coverFile: (name) => path.join(lib.coverDir, path.basename(name)),
+    onState: (st) => {
+      // Gleiche Discord-App für den Status „Hört gerade“: Application-ID übernehmen, wenn noch keine eingetragen ist
+      if (st.user && !settings.discordId) {
+        settings.discordId = st.user.id;
+        send('settings:patch', { discordId: st.user.id });
+      }
+      send('bot:state', st);
+    },
+    lang: () => settings.language,
+    tuneline: (c) => send('remote:command', { c }),
+  });
+  return bot;
+}
+ipcMain.handle('bot:has-token', () => !!botToken());
+ipcMain.handle('bot:set-token', (_e, token) => {
+  const tk = String(token || '').trim();
+  if (!tk) {
+    writeJson(botFile(), {});
+    return true;
+  }
+  const enc = safeStorage.isEncryptionAvailable();
+  writeJson(botFile(), { enc, token: (enc ? safeStorage.encryptString(tk) : Buffer.from(tk, 'utf8')).toString('base64') });
+  return true;
+});
+ipcMain.handle('bot:start', async () => {
+  await getBot().start(botToken());
+  return getBot().state();
+});
+ipcMain.handle('bot:stop', async () => {
+  if (bot) await bot.stop();
+  return bot ? bot.state() : null;
+});
+ipcMain.handle('bot:state', () => (bot ? bot.state() : { status: 'off', guilds: [], log: [] }));
+ipcMain.handle('bot:sync', (_e, st) => {
+  if (bot) bot.sync(st);
+});
+ipcMain.handle('bot:cmd', async (_e, { guildId, a, arg }) => {
+  if (!bot || bot.status !== 'online') return { ok: false, error: 'offline' };
+  try {
+    if (a === 'join') await bot.join(guildId, arg);
+    else if (a === 'leave') bot.leave(guildId);
+    else {
+      const s = bot.session(guildId);
+      if (a === 'play') {
+        const r = await bot.resolve(arg, 'Tuneline');
+        if (!r.tracks || !r.tracks.length) return { ok: false, error: 'notFound' };
+        await bot.enqueue(s, r.tracks);
+      } else if (a === 'local') {
+        const byPath = new Map(lib.songs.map((x) => [x.path, x]));
+        const tracks = arg.paths.map((p) => byPath.get(p)).filter(Boolean).map((x) => bot.localTrack(x, 'Tuneline'));
+        if (arg.replace) s.queue = s.queue.slice(0, s.index + 1);
+        await bot.enqueue(s, tracks, { now: !!arg.replace });
+      } else if (a === 'sync') bot.startSync(s);
+      else if (a === 'volume') bot.setVolume(s, Number(arg));
+      else if (a === 'pause') bot.pause(s);
+      else if (a === 'resume') bot.resume(s);
+      else await bot.control(s, a, arg);
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
 // ---------------------------------------------------------------- IPC: Musik holen (Suche, Spotify, direkte Links)
 let dlCancelled = false;
 const dlDir = (dir) => dir || path.join(app.getPath('music'), 'Tuneline');
@@ -591,7 +680,8 @@ app.whenReady().then(() => {
       lib.watch();
     }, 1500);
   }
-  if (selfTest) require(path.join(__dirname, '..', 'tools', testArg === '--siteshots' ? 'siteshots.js' : 'selftest.js'))(win, selfTest, { lib, dl, app });
+  if (!selfTest && settings.botAuto && botToken()) setTimeout(() => getBot().start(botToken()), 2500);
+  if (selfTest) require(path.join(__dirname, '..', 'tools', testArg === '--siteshots' ? 'siteshots.js' : 'selftest.js'))(win, selfTest, { lib, dl, app, getBot });
 });
 
 app.on('before-quit', () => {
@@ -601,6 +691,7 @@ app.on('before-quit', () => {
     if (history) history.save();
     discord.close();
     if (remote) remote.stop();
+    if (bot) bot.stop();
     writeJson(userFile('settings.json'), settings);
   } catch {
     // egal
