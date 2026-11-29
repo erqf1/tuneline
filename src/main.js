@@ -98,8 +98,8 @@ function shareFromArgs(argv) {
     const u = new URL(link);
     if (u.hostname !== 'song' && u.pathname.replace(/^\/+/, '') !== 'song') return null;
     const g = (k) => (u.searchParams.get(k) || '').slice(0, 300);
-    const out = { title: g('t'), artist: g('a'), album: g('al'), year: g('y'), duration: Number(g('d')) || 0 };
-    return out.title ? out : null;
+    const out = { kind: g('k') === 'album' ? 'album' : 'song', title: g('t'), artist: g('a'), album: g('al'), year: g('y'), duration: Number(g('d')) || 0 };
+    return out.title || out.album ? out : null;
   } catch {
     return null;
   }

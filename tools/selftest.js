@@ -643,6 +643,22 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
       check('Geteilter Song nicht da: Suche öffnet sich mit Titel', await js('!!document.querySelector(".get-dialog") && document.querySelector(".get-pane input").value === "Niemand Gibt es nicht"'));
       await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
       await sleep(200);
+      // Album teilen
+      const alb = await js('(() => { const a = __tl.albums().find((x) => x.songs.length >= 2); return { name: a.name, artist: a.artist, n: a.songs.length, first: __tl.sortAlbumTracks(a.songs)[0].path }; })()');
+      const alink = await js(`__tl.D.shareLink({ kind: 'album', title: ${JSON.stringify(alb.name)}, album: ${JSON.stringify(alb.name)}, artist: ${JSON.stringify(alb.artist)}, tracks: ${alb.n} })`);
+      const aq = new URLSearchParams(new URL(alink).hash.slice(1));
+      check('Album-Link: k=album, Albumname, Anzahl Songs, kein Titel', aq.get('k') === 'album' && aq.get('al') === alb.name && aq.get('n') === String(alb.n) && !aq.has('t'));
+      await js('__tl.open("albums")');
+      await sleep(400);
+      await js('(() => { const c = document.querySelector(".grid .card"); c.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 300, clientY: 300 })); })()');
+      await sleep(200);
+      check('Album-Kachel hat „Teilen …“ im Menü', await js(`[...document.querySelectorAll(".menu .menu-label")].some((e) => e.textContent === __tl.t("share"))`));
+      await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+      await sleep(150);
+      await js(`window.__share({ kind: 'album', album: ${JSON.stringify(alb.name)}, artist: ${JSON.stringify(alb.artist)} })`);
+      await sleep(500);
+      check('Geteiltes Album wird ab dem ersten Song gespielt', (await js('__tl.P.path')) === alb.first && (await js('__tl.P.queue.length')) === alb.n);
+      await js('__tl.P.pause()');
       // Lichtschwert
       const col = await js('[__tl.saberColor({ title: "The Imperial March", album: "Star Wars: The Empire Strikes Back" }), __tl.saberColor({ title: "Main Title", album: "Star Wars: A New Hope" }), __tl.saberColor({ title: "Yoda\'s Theme", album: "The Empire Strikes Back" }), __tl.saberColor({ title: "Morgen", album: "Morgenrot" })]');
       check('Lichtschwert-Farben: Imperial March rot, Hauptthema blau, Yoda grün, sonst keins', JSON.stringify(col) === JSON.stringify(['red', 'blue', 'green', '']), JSON.stringify(col));

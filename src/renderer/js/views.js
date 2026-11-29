@@ -310,7 +310,7 @@ function albumCard(a) {
   return card({
     cover: coverEl(a.cover || a.name, 168), title: a.name, sub: [a.artist, a.year || ''].filter(Boolean).join(' · '),
     onOpen: () => A.open('album', a.key), getPaths: () => sortAlbumTracks(a.songs).map((s) => s.path),
-    menuItems: ['-', { label: t('findCover'), run: () => A.findCover({ paths: a.songs.map((s) => s.path), artist: a.artist, album: a.name }) }],
+    menuItems: ['-', { label: t('share'), run: () => A.shareAlbum(a) }, { label: t('findCover'), run: () => A.findCover({ paths: a.songs.map((s) => s.path), artist: a.artist, album: a.name }) }],
   });
 }
 function artistCard(a) {

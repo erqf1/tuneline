@@ -816,11 +816,13 @@ export async function openExport(paths) {
 export const SHARE_BASE = 'https://mert.win/tune/s/';
 export function shareLink(s) {
   const q = new URLSearchParams();
-  q.set('t', s.title || '');
+  if (s.kind === 'album') q.set('k', 'album');
+  else q.set('t', s.title || '');
   if (s.artist) q.set('a', s.artist);
   if (s.album) q.set('al', s.album);
   if (s.year) q.set('y', String(s.year));
   if (s.duration) q.set('d', String(Math.round(s.duration)));
+  if (s.tracks) q.set('n', String(s.tracks));
   // hinter dem # : landet in keinem Server-Protokoll
   return `${SHARE_BASE}#${q.toString()}`;
 }
@@ -828,9 +830,19 @@ export async function openShare(path) {
   const s = songOf(path);
   if (!s) return;
   const info = { title: titleOf(s, path), artist: s.artist || '', album: s.album || '', year: s.year || 0, duration: s.duration || 0 };
+  return shareDialog(info, coverUrl(s));
+}
+/** Album teilen: nur Albumname, Interpret, Jahr und Länge im Link */
+export async function openShareAlbum(a) {
+  const songs = a.songs || [];
+  const duration = songs.reduce((n, x) => n + (x.duration || 0), 0);
+  const first = songs.find((x) => x.cover) || songs[0];
+  const info = { kind: 'album', title: a.name, album: a.name, artist: a.artist || '', year: a.year || 0, duration, tracks: songs.length };
+  return shareDialog(info, first ? coverUrl(first) : '');
+}
+async function shareDialog(info, url) {
   const link = shareLink(info);
   const input = h('input', { class: 'input share-link', value: link, readonly: true, onfocus: (e) => e.target.select() });
-  const url = coverUrl(s);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -843,7 +855,7 @@ export async function openShare(path) {
   const body = h('div', { class: 'share' },
     h('div', { class: 'share-card' },
       url ? h('img', { src: url, alt: '' }) : h('div', { class: 'ph', html: svg('note', 32) }),
-      h('div', { class: 'tt' }, h('b', { text: info.title }), h('span', { class: 'sub', text: [info.artist, info.album].filter(Boolean).join(' · ') }))),
+      h('div', { class: 'tt' }, h('b', { text: info.title }), h('span', { class: 'sub', text: info.kind === 'album' ? [info.artist, t('songsN', { n: info.tracks })].filter(Boolean).join(' · ') : [info.artist, info.album].filter(Boolean).join(' · ') }))),
     h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary', onclick: copy }, icon('copy', 15), t('copyLink'))),
     h('p', { class: 'hint', text: t('shareHint') }));
   await dialog({ title: t('share'), body, buttons: [{ label: t('openInBrowser'), value: 'open' }, { label: t('close'), value: null }] }).then((v) => {

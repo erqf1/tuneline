@@ -82,6 +82,7 @@ const actions = {
   editTags: (p) => D.editTags(p),
   openExport: (paths) => D.openExport(paths),
   share: (p) => D.openShare(p),
+  shareAlbum: (a) => D.openShareAlbum(a),
   findCover: (o) => D.findCover(o),
   removeSongs,
   playlistMenu,
@@ -777,8 +778,23 @@ async function main() {
   J.onChange(paintGet);
   // Geteilte Songs (tuneline://song?…): in der Bibliothek suchen, sonst auf YouTube suchen
   const openShared = (sh) => {
-    if (!sh || !sh.title) return;
+    if (!sh || !(sh.title || sh.album)) return;
     const norm = (x) => String(x || '').toLowerCase().replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (sh.kind === 'album' || !sh.title) {
+      // geteiltes Album: alle Songs des Albums in Reihenfolge, sonst auf YouTube suchen
+      const nal = norm(sh.album), na = norm(sh.artist);
+      let tracks = S.songs.filter((x) => norm(x.album) === nal && (!na || norm(x.albumArtist || x.artist) === na || norm(x.artist) === na));
+      if (!tracks.length) tracks = S.songs.filter((x) => norm(x.album) === nal);
+      if (tracks.length) {
+        const list = sortAlbumTracks(tracks);
+        P.playList(list.map((x) => x.path), 0);
+        toast(t('shareFound', { title: sh.album }));
+      } else {
+        toast(t('shareNotFound'));
+        D.openDownload('', 'search', { search: [sh.artist, sh.album].filter(Boolean).join(' ') });
+      }
+      return;
+    }
     const nt = norm(sh.title), na = norm(sh.artist);
     const hit = S.songs.find((x) => norm(x.title) === nt && (!na || norm(x.artist) === na || norm(x.albumArtist) === na))
       || S.songs.find((x) => norm(x.title) === nt);
