@@ -209,6 +209,8 @@ function songTable(rows, opts = {}) {
       '-',
       { label: t('addToPlaylist'), submenu: () => A.playlistMenu(paths) },
       { label: allLiked ? t('unlike') : t('like'), run: () => api.like(paths, !allLiked) },
+      { label: t('exportAs'), run: () => A.openExport(paths) },
+      ...(one && one.song ? [{ label: t('share'), run: () => A.share(one.path) }] : []),
       '-',
     ];
     if (one && one.song) {
@@ -294,6 +296,7 @@ function card({ cover, round, title, sub, onOpen, getPaths, menuItems, shuffle }
       { label: t('addToQueue'), run: () => A.enqueue(paths) },
       '-',
       { label: t('addToPlaylist'), submenu: () => A.playlistMenu(paths) },
+      { label: t('exportAs'), run: () => A.openExport(paths) },
       ...(menuItems || []),
     ], e.clientX, e.clientY);
   });

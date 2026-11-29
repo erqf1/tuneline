@@ -11,6 +11,7 @@ import * as N from './nowplaying.js';
 import * as DC from './discord.js';
 import * as D from './dialogs.js';
 import * as X from './extras.js';
+import * as J from './jobs.js';
 
 const P = S.player;
 // Fehler sammeln (für den Selbsttest)
@@ -79,6 +80,8 @@ const actions = {
   open,
   back,
   editTags: (p) => D.editTags(p),
+  openExport: (paths) => D.openExport(paths),
+  share: (p) => D.openShare(p),
   findCover: (o) => D.findCover(o),
   removeSongs,
   playlistMenu,
@@ -226,7 +229,7 @@ function renderSide() {
     h('div', { class: 'nav-group lists' }, lists.length ? lists : h('p', { class: 'hint pad-s', text: t('noPlaylists') })),
     busy || '',
     h('div', { class: 'side-foot' },
-      h('button', { class: 'nav', onclick: () => D.openDownload() }, icon('download', 18), h('span', { text: t('downloadLink') })),
+      h('button', { id: 'nav-get', class: 'nav nav-get', onclick: () => D.openDownload() }, icon('download', 18), h('span', { text: t('downloadLink') }), h('b', { class: 'nav-count' }), h('i', { class: 'nav-prog' }, h('i'))),
       h('button', { class: 'nav', onclick: () => D.openSettings() }, icon('settings', 18), h('span', { text: t('settings') }))));
 }
 
@@ -373,7 +376,7 @@ function buildBar() {
         h('button', { id: 'b-play', class: 'play-btn', title: `${t('playPause')} (Space)`, onclick: () => P.toggle() }),
         h('button', { class: 'icon-btn', title: t('next'), onclick: () => P.next() }, icon('next', 20)),
         h('button', { id: 'b-repeat', class: 'icon-btn', title: `${t('repeat')} (R)`, onclick: cycleRepeat })),
-      h('div', { class: 'seek-row' }, h('span', { id: 't-cur', class: 'time', text: '0:00' }), seek, h('span', { id: 't-dur', class: 'time', text: '0:00' }))),
+      h('div', { class: 'seek-row' }, h('span', { id: 't-cur', class: 'time', text: '0:00' }), h('div', { class: 'seek-wrap' }, h('span', { class: 'saber-hilt' }), seek), h('span', { id: 't-dur', class: 'time', text: '0:00' }))),
     h('div', { class: 'bar-right' },
       h('button', { id: 'b-tempo', class: 'icon-btn', title: t('tempo'), onclick: (e) => X.tempoMenu(e) }, icon('wave', 17)),
       h('button', { id: 'b-sleep', class: 'icon-btn', title: t('sleepTimer'), onclick: sleepMenu }, icon('moon', 17)),
@@ -441,6 +444,35 @@ function updateTime() {
   }
 }
 let lastTrack = null;
+// Kleines Extra wie bei Spotify: bei Star-Wars-Musik wird der Fortschrittsbalken ein Lichtschwert
+const SW = /star wars|skywalker|\bjedi\b|\bsith\b|mandalorian|clone wars|rogue one|\bandor\b|ahsoka|kenobi|darth|vader|\byoda\b|imperial march|cantina band|duel of the fates|binary sunset|across the stars|grogu|boba fett|bad batch|force awakens|last jedi|phantom menace|attack of the clones|revenge of the sith|a new hope|empire strikes back|throne room|princess leia|han solo|the force theme|kylo ren|the mandalorian|krieg der sterne/i;
+const SW_RED = /vader|sith|imperial|empire|emperor|palpatine|kylo|maul|duel of the fates|dark side|first order|death star|inquisitor/i;
+const SW_GREEN = /yoda|qui-gon|return of the jedi|luke'?s theme|dagobah/i;
+export function saberColor(s) {
+  if (!s) return '';
+  const fields = [s.title, s.album, s.artist, s.albumArtist, s.genre].filter(Boolean);
+  if (!SW.test(fields.join(' '))) return '';
+  // der Titel zählt vor dem Album: „Yoda's Theme“ aus „The Empire Strikes Back“ ist grün
+  for (const f of fields) {
+    if (/windu/i.test(f)) return 'purple';
+    if (SW_GREEN.test(f)) return 'green';
+    if (SW_RED.test(f)) return 'red';
+  }
+  return 'blue';
+}
+function applySaber(s) {
+  const row = $('#bar .seek-row');
+  if (!row) return;
+  const c = S.settings.saber === false ? '' : saberColor(s);
+  if ((row.dataset.saber || '') === c) return;
+  if (c) {
+    row.dataset.saber = c;
+    row.classList.remove('ignite');
+    void row.offsetWidth;
+    row.classList.add('ignite');
+  } else delete row.dataset.saber;
+}
+
 async function updateTrack() {
   const p = P.path;
   const s = songOf(p);
@@ -454,6 +486,7 @@ async function updateTrack() {
     else if (p) artist.append(t('unknownArtist'));
   }
   updateBar();
+  applySaber(s);
   V.refreshNow();
   renderQueue();
   if (N.isOpen()) N.update();
@@ -729,6 +762,37 @@ async function main() {
   S.settings = withDefaults(await api.getSettings());
   theme();
   DC.init();
+  J.init();
+  // Fortschritt der Hintergrund-Aufträge in der Seitenleiste
+  const paintGet = () => {
+    const b = $('#nav-get');
+    if (!b) return;
+    const act = J.active();
+    const run = act.find((j) => j.state === 'running');
+    b.classList.toggle('busy', act.length > 0);
+    b.querySelector('.nav-count').textContent = act.length ? String(act.length) : '';
+    b.querySelector('.nav-prog i').style.width = run ? `${Math.round(run.ratio * 100)}%` : '0%';
+    b.title = run ? `${run.label} · ${run.status}` : '';
+  };
+  J.onChange(paintGet);
+  // Geteilte Songs (tuneline://song?…): in der Bibliothek suchen, sonst auf YouTube suchen
+  const openShared = (sh) => {
+    if (!sh || !sh.title) return;
+    const norm = (x) => String(x || '').toLowerCase().replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const nt = norm(sh.title), na = norm(sh.artist);
+    const hit = S.songs.find((x) => norm(x.title) === nt && (!na || norm(x.artist) === na || norm(x.albumArtist) === na))
+      || S.songs.find((x) => norm(x.title) === nt);
+    if (hit) {
+      P.playList([hit.path], 0);
+      toast(t('shareFound', { title: titleOf(hit, hit.path) }));
+    } else {
+      toast(t('shareNotFound'));
+      D.openDownload('', 'search', { search: [sh.artist, sh.title].filter(Boolean).join(' ') });
+    }
+  };
+  api.onShare(openShared);
+  setTimeout(() => api.sharePending().then(openShared), 1200);
+  window.__share = openShared;
   P.setVolume(S.settings.volume);
   // Nach einem einzelnen Song: zufällige Songs, die nicht gerade erst liefen
   P.pickRandom = (queue, n) => {
@@ -798,7 +862,7 @@ async function main() {
   }
   openFiles(await api.initialFiles());
   if (S.info.selfTest) {
-    window.__tl = { X, S, P, t, DC, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
+    window.__tl = { X, S, P, t, DC, J, saberColor, applySaber, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
   }
 }
 

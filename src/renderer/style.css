@@ -625,3 +625,66 @@ body.on-discord .bar-dc { display: inline-flex; }
 .key-row.bad .key-btn { border-color: var(--danger); }
 .key-problem { grid-column: 1 / -1; color: var(--danger); font-size: 11.5px; line-height: 1.4; margin-top: -2px; }
 .dc-log-ico { display: grid; color: var(--muted); }
+
+/* ---------------------------------------------------------------- 1.5: Hintergrund-Downloads, Vorhören, Export, Teilen, Lichtschwert */
+.get-prev { flex: none; width: 30px; height: 30px; color: var(--muted); }
+.get-prev:hover { color: var(--text); }
+.get-prev.loading svg { opacity: .35; }
+.get-prev.loading { background: conic-gradient(var(--accent) 0 25%, transparent 0) border-box; -webkit-mask: radial-gradient(circle, transparent 12px, #000 13px); mask: radial-gradient(circle, transparent 12px, #000 13px); animation: spin .8s linear infinite; }
+.get-row.previewing { background: var(--accent-soft); }
+.get-row.previewing .get-prev { color: var(--accent); }
+.get-row.queued .get-dl, .get-row.running .get-dl { color: var(--accent); }
+.get-row.done .get-dl { color: var(--accent); }
+.get-row.error .get-dl { color: var(--danger); }
+.get-jobs:empty { display: none; }
+.get-jobs { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.get-jobs-head { display: flex; align-items: baseline; gap: 10px; }
+.get-jobs-head .sub { color: var(--muted); font-size: 12px; }
+.get-job { padding: 6px 0; }
+.get-job-top { display: flex; align-items: center; gap: 10px; }
+.get-job-top .tt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.get-job-top .name, .get-job-top .sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding-block: 1px; }
+.get-job-top .sub { color: var(--muted); font-size: 12px; }
+.get-job-ico { color: var(--muted); display: grid; }
+.get-job.done .get-job-ico { color: var(--accent); }
+.get-job.error .get-job-ico { color: var(--danger); }
+.get-job.cancelled { opacity: .6; }
+.get-job .progress { margin: 6px 0 0 25px; height: 4px; }
+.get-job .progress i { transition: width .3s linear; }
+.get-job .error-text { margin: 6px 0 0 25px; }
+.nav-get { position: relative; }
+.nav-get .nav-count { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-text); font-size: 11px; font-weight: 700; display: none; align-items: center; justify-content: center; }
+.nav-get.busy .nav-count { display: inline-flex; }
+.nav-get .nav-prog { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 2px; background: transparent; overflow: hidden; display: none; }
+.nav-get.busy .nav-prog { display: block; background: color-mix(in srgb, var(--muted) 25%, transparent); }
+.nav-get .nav-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s linear; }
+.export .field { margin: 10px 0; }
+.export .seg { display: inline-flex; }
+.export-custom:empty { display: none; }
+.export-custom { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
+.export-rate { display: flex; align-items: center; gap: 10px; }
+.export-rate input { flex: 1; accent-color: var(--accent); }
+.export-rate .val { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+.share-card { display: flex; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; }
+.share-card img, .share-card .ph { width: 64px; height: 64px; border-radius: var(--radius-sm); object-fit: cover; flex: none; display: grid; place-items: center; background: var(--panel2); color: var(--muted); }
+.share-card .tt { min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
+.share-card .sub { color: var(--muted); font-size: 13px; }
+.share-link { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+
+/* Lichtschwert: Griff links, Klinge = schon gespielter Teil */
+.seek-wrap { flex: 1; min-width: 0; display: flex; align-items: center; }
+.saber-hilt { display: none; }
+.seek-row[data-saber] { --saber: #4ea8ff; }
+.seek-row[data-saber="red"] { --saber: #ff3b3b; }
+.seek-row[data-saber="green"] { --saber: #4dff6a; }
+.seek-row[data-saber="purple"] { --saber: #b65bff; }
+.seek-row[data-saber] .saber-hilt { display: block; flex: none; width: 26px; height: 8px; margin-right: -1px; border-radius: 2px 1px 1px 2px;
+  background: linear-gradient(to bottom, #d9dde3, #7d848f 55%, #3b3f46), #555;
+  box-shadow: inset 4px 0 0 #2a2d33, inset -3px 0 0 #2a2d33, inset 10px 0 0 -6px #9aa1ab, inset 16px 0 0 -12px #2a2d33; }
+.seek-row[data-saber] .seek-wrap { background: linear-gradient(color-mix(in srgb, var(--muted) 30%, transparent), color-mix(in srgb, var(--muted) 30%, transparent)) no-repeat 26px 50% / calc(100% - 26px) 3px; }
+.seek-row[data-saber] #seek::-webkit-slider-runnable-track { height: 4px; border-radius: 0 3px 3px 0;
+  background: linear-gradient(to right, #fff var(--p), transparent var(--p)); }
+.seek-row[data-saber] #seek { filter: drop-shadow(0 0 2px var(--saber)) drop-shadow(0 0 5px var(--saber)) drop-shadow(0 0 10px color-mix(in srgb, var(--saber) 60%, transparent)); }
+.seek-row[data-saber] #seek::-webkit-slider-thumb { opacity: 0 !important; }
+.seek-row.ignite #seek { animation: saberOn .45s ease-out; }
+@keyframes saberOn { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }

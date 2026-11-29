@@ -583,6 +583,78 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     }
     win.setSize(1280, 800);
     check('Kein Text abgeschnitten (3 Fenstergrößen, lange Titel mit Unterlängen)', !clipBad.length, clipBad.slice(0, 8).join(' | '));
+    // ---- 1.5: Hintergrund-Downloads, Export, Vorhören, Teilen, Lichtschwert
+    {
+      const songsNow = await js('__tl.S.songs.filter((s) => !s.missing && s.duration > 5).map((s) => ({ path: s.path, duration: s.duration, title: s.title }))');
+      const src = songsNow[0];
+      const exDir = path.join(dir, 'export');
+      await js('void __tl.D.openDownload()');
+      await sleep(300);
+      // Auftrag anlegen und das Fenster sofort schließen: der Auftrag muss trotzdem fertig werden
+      const busyNav = await js(`(() => { __tl.J.add('export', { paths: [${JSON.stringify(src.path)}], effect: 'nightcore', format: 'mp3', dir: ${JSON.stringify(exDir)}, addToLibrary: false }, 'Test-Export'); const b = document.querySelector("#nav-get").classList.contains("busy"); document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); return b; })()`);
+      await sleep(200);
+      check('Auftrag läuft weiter, wenn „Musik holen“ zu ist (Seitenleiste zeigt ihn)', busyNav && !(await js('!!document.querySelector(".get-dialog")')) && (await js('__tl.J.list()[0].state')) !== 'cancelled');
+      await until(async () => (await js('__tl.J.list()[0].state')) !== 'running' && (await js('__tl.J.list()[0].state')) !== 'queued', 30000);
+      const ex = await js('__tl.J.list()[0]');
+      const exFile = ex.result && ex.result.files && ex.result.files[0];
+      check('Export Nightcore: Datei angelegt, Seitenleiste wieder frei', ex.state === 'done' && exFile && fs.existsSync(exFile) && /Nightcore/.test(exFile) && !(await js('document.querySelector("#nav-get").classList.contains("busy")')), JSON.stringify({ state: ex.state, status: ex.status, error: ex.error }));
+      if (exFile) {
+        const meta = await require(path.join(__dirname, '..', 'src', 'dist', 'meta.js')).parseFile(exFile);
+        const d = meta.format.duration || 0;
+        check('Export Nightcore: 1,25× schneller, Titel mit Zusatz', Math.abs(d - src.duration / 1.25) < 0.6 && /Nightcore/.test(meta.common.title || ''), `${d.toFixed(2)} s statt ${(src.duration / 1.25).toFixed(2)} s, Titel ${meta.common.title}`);
+      }
+      await js(`__tl.J.add('export', { paths: [${JSON.stringify(src.path)}], effect: 'tempo', rate: 0.8, keepPitch: true, format: 'm4a', dir: ${JSON.stringify(exDir)}, addToLibrary: false }, 'Test-Export 2')`);
+      await until(async () => !['running', 'queued'].includes(await js('__tl.J.list()[0].state')), 30000);
+      const ex2 = await js('__tl.J.list()[0]');
+      const f2 = ex2.result && ex2.result.files && ex2.result.files[0];
+      let d2 = 0;
+      if (f2) d2 = (await require(path.join(__dirname, '..', 'src', 'dist', 'meta.js')).parseFile(f2)).format.duration || 0;
+      check('Export eigenes Tempo 0,8× (Tonhöhe bleibt), M4A', ex2.state === 'done' && Math.abs(d2 - src.duration / 0.8) < 0.6, `${ex2.state} ${d2.toFixed(2)}`);
+      await js(`void __tl.D.openExport([${JSON.stringify(src.path)}])`);
+      await sleep(300);
+      check('Export-Dialog mit drei Effekten und fünf Formaten', await js('document.querySelectorAll(".export .seg")[0].children.length === 3 && document.querySelectorAll(".export .seg")[1].children.length === 5'));
+      await shot('19-export');
+      await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+      await sleep(200);
+      // Downloads-Liste im Fenster
+      await js('void __tl.D.openDownload("", "search")');
+      await sleep(300);
+      check('„Musik holen“ zeigt die Aufträge mit Hinweis', await js('document.querySelectorAll(".get-job").length >= 2'));
+      await shot('20-downloads');
+      await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+      await sleep(200);
+      // Teilen
+      const s0 = await js(`(() => { const s = __tl.S.songs.find((x) => x.path === ${JSON.stringify(src.path)}); return { title: s.title, artist: s.artist, album: s.album }; })()`);
+      const link = await js(`__tl.D.shareLink({ title: ${JSON.stringify(s0.title || 'x')}, artist: ${JSON.stringify(s0.artist || '')}, album: ${JSON.stringify(s0.album || '')}, year: 2025, duration: 61 })`);
+      const u = new URL(link);
+      const q = new URLSearchParams(u.hash.slice(1));
+      check('Teilen-Link: nur Angaben hinter dem #, keine Datei', u.origin === 'https://mert.win' && u.pathname === '/tune/s/' && !u.search && q.get('t') === (s0.title || 'x') && q.get('d') === '61');
+      await js(`void __tl.D.openShare(${JSON.stringify(src.path)})`);
+      await sleep(300);
+      check('Teilen-Dialog zeigt Link', await js('document.querySelector(".share-link").value.startsWith("https://mert.win/tune/s/#t=")'));
+      await shot('21-teilen');
+      await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+      await sleep(200);
+      await js(`window.__share({ title: ${JSON.stringify(s0.title)}, artist: ${JSON.stringify(s0.artist || '')} })`);
+      await sleep(500);
+      check('Geteilter Song aus der Bibliothek wird gespielt', (await js('__tl.P.path')) === src.path);
+      await js('__tl.P.pause(); window.__share({ title: "Gibt es nicht", artist: "Niemand" })');
+      await sleep(600);
+      check('Geteilter Song nicht da: Suche öffnet sich mit Titel', await js('!!document.querySelector(".get-dialog") && document.querySelector(".get-pane input").value === "Niemand Gibt es nicht"'));
+      await js('document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+      await sleep(200);
+      // Lichtschwert
+      const col = await js('[__tl.saberColor({ title: "The Imperial March", album: "Star Wars: The Empire Strikes Back" }), __tl.saberColor({ title: "Main Title", album: "Star Wars: A New Hope" }), __tl.saberColor({ title: "Yoda\'s Theme", album: "The Empire Strikes Back" }), __tl.saberColor({ title: "Morgen", album: "Morgenrot" })]');
+      check('Lichtschwert-Farben: Imperial March rot, Hauptthema blau, Yoda grün, sonst keins', JSON.stringify(col) === JSON.stringify(['red', 'blue', 'green', '']), JSON.stringify(col));
+      await js('__tl.applySaber({ title: "Duel of the Fates", album: "Star Wars: The Phantom Menace" })');
+      await sleep(600);
+      check('Fortschrittsbalken wird zum Lichtschwert', await js('document.querySelector("#bar .seek-row").dataset.saber === "red" && getComputedStyle(document.querySelector("#bar .saber-hilt")).display === "block"'));
+      await shot('22-lichtschwert');
+      await js('__tl.applySaber(null)');
+      // Vorhören (Netz; offline übersprungen)
+      const pv = await js('window.api.preview({ source: "youtube", title: "Get Lucky", artist: "Daft Punk", duration: 248 })');
+      check('Vorhören holt eine Stream-Adresse (Netz)', pv.ok ? /^https:\/\//.test(pv.url) : /ENOTFOUND|getaddrinfo|network|offline|Unable to download|HTTP Error|Sign in|bot/i.test(pv.error || ''), pv.ok ? 'ok' : `übersprungen: ${String(pv.error).slice(0, 120)}`);
+    }
     await js('__tl.open("home")');
     const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
     check('Songtext von LRCLIB (Netz)', !!(ly && (ly.synced || ly.offline)), ly && ly.offline ? 'offline' : '');

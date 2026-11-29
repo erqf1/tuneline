@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
 const { Library, isAudio, extOf } = require('./library');
-const { writeTags, canEmbedCover, Downloader } = require('./tools');
+const { writeTags, canEmbedCover, Downloader, run } = require('./tools');
 const spotify = require('./spotify');
 const { Lyrics, History, Discord, Remote } = require('./extras');
 const { CoverFinder, norm: coverNorm } = require('./covers');
@@ -89,6 +89,26 @@ function filesFromArgs(argv, cwd) {
   return out;
 }
 
+// tuneline://song?t=…&a=… von der Teilen-Seite (mert.win/tune/s/): nur Angaben, keine Datei
+let pendingShare = null;
+function shareFromArgs(argv) {
+  const link = (argv || []).find((a) => /^tuneline:\/\//i.test(String(a)));
+  if (!link) return null;
+  try {
+    const u = new URL(link);
+    if (u.hostname !== 'song' && u.pathname.replace(/^\/+/, '') !== 'song') return null;
+    const g = (k) => (u.searchParams.get(k) || '').slice(0, 300);
+    const out = { title: g('t'), artist: g('a'), album: g('al'), year: g('y'), duration: Number(g('d')) || 0 };
+    return out.title ? out : null;
+  } catch {
+    return null;
+  }
+}
+function openShare(sh) {
+  if (!sh) return;
+  if (win && !win.webContents.isLoading()) send('share:open', sh);
+  else pendingShare = sh;
+}
 if (!selfTest && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -99,9 +119,15 @@ if (!selfTest && !app.requestSingleInstanceLock()) {
       win.show();
       win.focus();
       if (list.length) send('app:open-files', list);
+      openShare(shareFromArgs(argv));
     }
   });
 }
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  openShare(shareFromArgs([url]));
+});
+pendingShare = shareFromArgs(process.argv);
 app.on('open-file', (e, file) => {
   e.preventDefault();
   if (win && !win.webContents.isLoading()) send('app:open-files', [file]);
@@ -710,6 +736,121 @@ ipcMain.handle('get:direct', async (_e, { url, dir }) => {
   }
 });
 ipcMain.handle('dl:default-dir', () => path.join(app.getPath('music'), 'Tuneline'));
+ipcMain.handle('share:pending', () => {
+  const sh = pendingShare;
+  pendingShare = null;
+  return sh;
+});
+
+// Vorhören: nur die Stream-Adresse holen (nichts wird gespeichert); Spotify-Treffer suchen den passenden Ton auf YouTube
+const previewCache = new Map();
+ipcMain.handle('get:preview', async (_e, it) => {
+  const key = it.url || `${it.artist}|${it.title}`;
+  const hit = previewCache.get(key);
+  if (hit && Date.now() - hit.at < 3 * 3600e3) return { ok: true, url: hit.url };
+  try {
+    let target = it.url && it.source !== 'spotify' ? it.url : '';
+    if (!target) {
+      const q = `${it.artist || ''} - ${it.title || ''}`.trim();
+      try {
+        const v = await require('./ytsearch.js').best(q, { fetchImpl: (u, o) => net.fetch(u, o), expect: { duration: it.duration, artist: it.artist } });
+        if (v) target = v.url;
+      } catch {
+        // dann eben über yt-dlp
+      }
+      if (!target) target = `ytsearch1:${q} audio`;
+    }
+    await dl.setup(() => {});
+    const lines = [];
+    const r = await run(dl.bin, ['--no-warnings', '--no-playlist', '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-g', target], { onLine: (l) => lines.push(l) }).done;
+    const url = lines.find((l) => /^https?:\/\//.test(l));
+    if (!url) return { ok: false, error: r.err || 'kein Ton gefunden' };
+    previewCache.set(key, { url, at: Date.now() });
+    return { ok: true, url };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+// Export mit anderem Tempo, Slowed + Reverb oder Nightcore (FFmpeg); läuft wie Downloads im Hintergrund
+let exportProc = null;
+let exportCancelled = false;
+const EXPORT_CODEC = {
+  mp3: ['-c:a', 'libmp3lame', '-q:a', '2'], m4a: ['-c:a', 'aac', '-b:a', '256k'], opus: ['-c:a', 'libopus', '-b:a', '160k'],
+  flac: ['-c:a', 'flac'], wav: ['-c:a', 'pcm_s16le'],
+};
+function exportFilter({ effect, rate, keepPitch }) {
+  const SR = 48000;
+  const pitch = (r) => `aresample=${SR},asetrate=${Math.round(SR * r)},aresample=${SR}`;
+  const tempo = (r) => {
+    const parts = [];
+    let x = r;
+    while (x > 2) {
+      parts.push('atempo=2');
+      x /= 2;
+    }
+    while (x < 0.5) {
+      parts.push('atempo=0.5');
+      x /= 0.5;
+    }
+    parts.push(`atempo=${x.toFixed(4)}`);
+    return parts.join(',');
+  };
+  if (effect === 'slowed') return { filter: `${pitch(0.85)},aecho=0.8:0.88:60|120|180:0.35|0.25|0.15`, factor: 0.85, suffix: 'Slowed + Reverb' };
+  if (effect === 'nightcore') return { filter: pitch(1.25), factor: 1.25, suffix: 'Nightcore' };
+  const r = Math.max(0.5, Math.min(2, Number(rate) || 1));
+  const label = `${String(Math.round(r * 100) / 100).replace('.', ',')}×`;
+  return { filter: keepPitch ? tempo(r) : pitch(r), factor: r, suffix: label };
+}
+ipcMain.handle('export:run', async (_e, opts) => {
+  exportCancelled = false;
+  const { paths = [], format = 'mp3', addToLibrary = false } = opts;
+  const dir = opts.dir || path.join(app.getPath('music'), 'Tuneline', 'Export');
+  fs.mkdirSync(dir, { recursive: true });
+  const { filter, factor, suffix } = exportFilter(opts);
+  const files = [];
+  const failed = [];
+  for (let i = 0; i < paths.length && !exportCancelled; i++) {
+    const src = paths[i];
+    const song = lib.find(src) || {};
+    const base = (song.title || path.basename(src, path.extname(src))).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Song';
+    const ext = EXPORT_CODEC[format] ? format : 'mp3';
+    let out = path.join(dir, `${base} (${suffix}).${ext}`);
+    for (let k = 2; fs.existsSync(out); k++) out = path.join(dir, `${base} (${suffix}) (${k}).${ext}`);
+    const withCover = ['mp3', 'm4a', 'flac'].includes(ext) && song.cover;
+    const title = `${song.title || base} (${suffix})`;
+    const args = ['-hide_banner', '-nostdin', '-y', '-i', src, '-map', '0:a:0', ...(withCover ? ['-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : ['-vn']),
+      '-map_metadata', '0', '-metadata', `title=${title}`, '-af', filter, ...EXPORT_CODEC[ext],
+      ...(ext === 'mp3' ? ['-id3v2_version', '3'] : []), '-progress', 'pipe:1', '-nostats', out];
+    const total = (song.duration || 0) / factor;
+    send('export:status', { index: i + 1, count: paths.length, title: song.title || base, ratio: 0 });
+    const job = run(require('./tools').ffmpegPath(), args, {
+      onLine: (l) => {
+        const m = /^out_time_(?:us|ms)=(\d+)/.exec(l);
+        if (m && total) send('export:status', { index: i + 1, count: paths.length, title: song.title || base, ratio: Math.min(1, Number(m[1]) / 1e6 / total) });
+      },
+    });
+    exportProc = job.child;
+    const r = await job.done;
+    exportProc = null;
+    if (r.code === 0 && fs.existsSync(out)) files.push(out);
+    else {
+      failed.push(song.title || base);
+      try {
+        fs.unlinkSync(out);
+      } catch {
+        // gibt es nicht
+      }
+    }
+  }
+  if (addToLibrary && files.length) lib.import(files);
+  return { ok: files.length > 0, files, failed, cancelled: exportCancelled, dir };
+});
+ipcMain.handle('export:cancel', () => {
+  exportCancelled = true;
+  if (exportProc) exportProc.kill();
+});
+ipcMain.handle('export:show', (_e, file) => shell.showItemInFolder(file));
 
 // ---------------------------------------------------------------- Updates (wie bei Picline und Convertline)
 function isTarGz() {
@@ -800,6 +941,14 @@ function setupUpdateNotice() {
 
 // ---------------------------------------------------------------- Start
 app.whenReady().then(() => {
+  if (!selfTest) {
+    try {
+      if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient('tuneline', process.execPath, [path.resolve(process.argv[1])]);
+      else app.setAsDefaultProtocolClient('tuneline');
+    } catch {
+      // egal
+    }
+  }
   settings = readJson(userFile('settings.json'), {});
   lib = new Library(app.getPath('userData'), { nativeImage });
   lib.on('changed', () => send('lib:changed', lib.snapshot()));

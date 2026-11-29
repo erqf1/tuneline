@@ -4,6 +4,7 @@ import { icon, svg } from './icons.js';
 import { ACCENTS } from './theme.js';
 import { EQ_FREQS, EQ_PRESETS } from './player.js';
 import { S, api, t, LANGS, saveSettings, songOf, titleOf, coverUrl, fmtTime } from './state.js';
+import * as J from './jobs.js';
 
 let A = null;
 export function setActions(a) {
@@ -422,56 +423,80 @@ export async function openEq() {
 
 // ---------------------------------------------------------------- Musik holen: Suche (YouTube, Spotify), Link, Dateien
 let dlOpen = false;
-export async function openDownload(prefill = '', startTab = null) {
-  if (dlOpen) return;
+export async function openDownload(prefill = '', startTab = null, opts = {}) {
+  if (dlOpen) {
+    if (dlOpen.focus) dlOpen.focus(startTab, opts);
+    return;
+  }
   dlOpen = true;
   if (!S.settings.dlDir) S.settings.dlDir = await api.defaultDownloadDir();
   let tab = startTab || (prefill ? 'link' : S.settings.getTab || 'search');
   let fmt = S.settings.dlFormat || 'mp3';
-  let running = false;
   let results = [];      // aktuelle Trefferliste
   let listTitle = '';    // Name, falls die Liste eine Spotify-Playlist ist
-  const rowEls = [];
+  const rowEls = new Map(); // Schlüssel -> Zeile
 
   const tabs = h('div', { class: 'seg get-tabs' });
   const pane = h('div', { class: 'get-pane' });
-  const bar = h('div', { class: 'progress hidden' }, h('i'));
   const status = h('div', { class: 'dl-status' });
   const log = h('pre', { class: 'error-text hidden' });
-  const closeBtn = h('button', { class: 'btn', text: t('close') });
+  const jobsBox = h('div', { class: 'get-jobs' });
 
-  const setBusy = (on) => {
-    running = on;
-    closeBtn.textContent = on ? t('cancel') : t('close');
-    pane.querySelectorAll('.need-idle').forEach((b) => {
-      b.disabled = on;
-    });
-  };
   const fail = (msg, details) => {
-    bar.classList.add('hidden');
     status.textContent = msg;
     if (details) {
       log.textContent = String(details).slice(-4000);
       log.classList.remove('hidden');
     }
   };
-  const off = api.onDownload((st) => {
-    bar.classList.remove('hidden');
-    if (st.phase === 'setup') status.textContent = t('dlSetup');
-    else if (st.phase === 'update') status.textContent = t('dlUpdate');
-    else if (st.phase === 'download') {
-      bar.firstChild.style.width = `${Math.round((st.ratio || 0) * 1000) / 10}%`;
-      status.textContent = st.count > 1 ? t('dlProgressN', { i: st.index, n: st.count, title: st.title }) : t('dlProgress', { title: st.title });
-    }
-  });
-  const offItem = api.onFetchItem((e) => {
-    const row = rowEls[e.index];
+
+  // ---- Zeilen und Auftragsliste aktuell halten (laufen im Hintergrund weiter)
+  const paintRow = (it) => {
+    const row = rowEls.get(J.itemKey(it));
     if (!row) return;
-    row.classList.remove('running', 'done', 'error');
-    row.classList.add(e.state);
+    const st = J.itemState.get(J.itemKey(it)) || '';
+    row.classList.remove('running', 'done', 'error', 'queued');
+    if (st) row.classList.add(st);
     const b = row.querySelector('.get-dl');
-    if (b) b.innerHTML = svg(e.state === 'done' ? 'check' : e.state === 'error' ? 'alert' : 'download', 16);
+    if (b) b.innerHTML = svg(st === 'done' ? 'check' : st === 'error' ? 'alert' : st === 'running' || st === 'queued' ? 'clock' : 'download', 16);
+    const p = row.querySelector('.get-prev');
+    if (p) {
+      const ps = J.previewState(it);
+      p.innerHTML = svg(ps === 'playing' ? 'pause' : 'play', 15);
+      p.classList.toggle('loading', ps === 'loading');
+      row.classList.toggle('previewing', !!ps);
+    }
+  };
+  const paintRows = () => results.forEach(paintRow);
+  const paintJobs = () => {
+    const all = J.list();
+    if (!all.length) {
+      jobsBox.replaceChildren();
+      return;
+    }
+    const hasDone = all.some((j) => !['queued', 'running'].includes(j.state));
+    jobsBox.replaceChildren(
+      h('div', { class: 'get-jobs-head' }, h('b', { text: t('dlJobs') }), h('span', { class: 'sub', text: J.active().length ? t('dlJobsBg') : '' }),
+        h('div', { class: 'spacer' }), hasDone ? h('button', { class: 'link', text: t('dlJobsClear'), onclick: () => J.clearDone() }) : null),
+      ...all.slice(0, 12).map((j) => {
+        const act = j.state === 'queued' || j.state === 'running';
+        const err = j.error ? h('pre', { class: 'error-text hidden', text: j.error }) : null;
+        return h('div', { class: `get-job ${j.state}` },
+          h('div', { class: 'get-job-top' },
+            h('span', { class: 'get-job-ico', html: svg(j.state === 'done' ? 'check' : j.state === 'error' ? 'alert' : j.kind === 'export' ? 'wave' : 'download', 15) }),
+            h('span', { class: 'tt' }, h('span', { class: 'name', text: j.label }), h('span', { class: 'sub', text: j.state === 'queued' ? t('dlQueued') : j.status })),
+            j.state === 'done' && j.kind === 'export' && j.result && j.result.files && j.result.files[0] ? h('button', { class: 'btn small', text: t('showInFolder'), onclick: () => api.exportShow(j.result.files[0]) }) : null,
+            err ? h('button', { class: 'btn small', text: t('details'), onclick: () => err.classList.toggle('hidden') }) : null,
+            act ? h('button', { class: 'icon-btn small', title: t('cancel'), html: svg('close', 14), disabled: !!j.cancelling, onclick: () => J.cancel(j) }) : null),
+          act ? h('div', { class: 'progress' }, h('i', { style: { width: `${Math.round(j.ratio * 1000) / 10}%` } })) : null,
+          err);
+      }));
+  };
+  const offJobs = J.onChange(() => {
+    paintJobs();
+    paintRows();
   });
+  const offPrev = J.onPreview(() => paintRows());
 
   const fmtSeg = () => h('div', { class: 'seg' }, [['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus']].map(([v, l]) => h('button', { class: v === fmt ? 'on' : '', text: l, onclick: (e) => {
     fmt = v;
@@ -490,54 +515,50 @@ export async function openDownload(prefill = '', startTab = null) {
     } }));
   };
 
-  // ---- Trefferliste (Suche und Spotify-Links)
-  const fetchItems = async (items, playlist = '') => {
-    if (!items.length || running) return;
-    setBusy(true);
-    log.classList.add('hidden');
-    bar.classList.remove('hidden');
-    bar.firstChild.style.width = '0%';
-    status.textContent = t('dlStarting');
-    const r = await api.fetchItems({ items, format: fmt, dir: S.settings.dlDir, playlist });
-    setBusy(false);
-    if (r.ok) {
-      bar.firstChild.style.width = '100%';
-      status.textContent = r.failed && r.failed.length ? t('getSomeFailed', { n: r.files.length, f: r.failed.length }) : t('dlDone', { n: r.files.length });
-    } else if (r.cancelled) fail(t('dlCancelled'));
-    else fail(t('dlFailed'), r.error || (r.failed || []).join('\n'));
+  // ---- Trefferliste (Suche und Spotify-Links): Vorhören und Laden
+  const fetchItems = (items, playlist = '') => {
+    const todo = items.filter((it) => !['queued', 'running', 'done'].includes(J.itemState.get(J.itemKey(it))));
+    if (!todo.length) return;
+    const label = playlist || (todo.length === 1 ? [todo[0].artist, todo[0].title].filter(Boolean).join(' – ') : t('songsN', { n: todo.length }));
+    J.add('items', { items: todo, format: fmt, dir: S.settings.dlDir, playlist }, label);
   };
   const resultList = (items, { playlist = '' } = {}) => {
-    rowEls.length = 0;
-    const list = h('div', { class: 'get-results' }, items.map((it, i) => {
+    rowEls.clear();
+    results = items;
+    const list = h('div', { class: 'get-results' }, items.map((it) => {
       const row = h('div', { class: 'get-row' },
+        h('button', { class: 'icon-btn get-prev', title: t('preview'), html: svg('play', 15), onclick: () => J.togglePreview(it) }),
         h('div', { class: 'get-cover' }, it.cover ? h('img', { src: it.cover, alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'ph', html: svg('note', 18) })),
         h('div', { class: 'tt' }, h('span', { class: 'name', text: it.title }), h('span', { class: 'sub', text: [it.artist, it.album].filter(Boolean).join(' · ') })),
         h('span', { class: 'time', text: it.duration ? fmtTime(it.duration) : '' }),
-        h('button', { class: 'icon-btn get-dl need-idle', title: t('dlStart'), html: svg('download', 16), onclick: () => fetchItems([it]) }));
-      rowEls[i] = row;
+        h('button', { class: 'icon-btn get-dl', title: t('dlStart'), html: svg('download', 16), onclick: () => fetchItems([it]) }));
+      rowEls.set(J.itemKey(it), row);
       return row;
     }));
-    const all = items.length > 1 ? h('button', { class: 'btn small need-idle', onclick: () => fetchItems(items, playlist) }, icon('download', 14), t('getAll', { n: items.length })) : null;
+    const all = items.length > 1 ? h('button', { class: 'btn small', onclick: () => fetchItems(items, playlist) }, icon('download', 14), t('getAll', { n: items.length })) : null;
+    setTimeout(paintRows, 0);
     return h('div', {}, all ? h('div', { class: 'get-all' }, h('span', { class: 'sub', text: playlist || t('getResults', { n: items.length }) }), all) : null, list);
   };
 
   // ---- Reiter: Suchen
-  const searchPane = () => {
-    const input = h('input', { class: 'input', placeholder: t('getSearchPh'), spellcheck: 'false', type: 'search' });
+  const searchPane = (q0 = '') => {
+    const input = h('input', { class: 'input', placeholder: t('getSearchPh'), spellcheck: 'false', type: 'search', value: q0 });
     const out = h('div', { class: 'get-out' });
+    let busy = false;
     const go = async () => {
       const q = input.value.trim();
-      if (!q || running) return;
+      if (!q || busy) return;
+      busy = true;
       out.replaceChildren(h('p', { class: 'hint', text: t('getSearching') }));
       log.classList.add('hidden');
       const r = await api.search(q, 'youtube');
+      busy = false;
       if (!r.ok) {
         out.replaceChildren(h('p', { class: 'hint', text: t('getSearchFailed') }));
         if (r.error) log.textContent = r.error, log.classList.remove('hidden');
         return;
       }
-      results = r.items;
-      out.replaceChildren(results.length ? resultList(results) : h('p', { class: 'hint', text: t('noResults') }));
+      out.replaceChildren(r.items.length ? resultList(r.items) : h('p', { class: 'hint', text: t('noResults') }));
     };
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -545,9 +566,12 @@ export async function openDownload(prefill = '', startTab = null) {
         go();
       }
     });
-    setTimeout(() => input.focus(), 0);
+    setTimeout(() => {
+      input.focus();
+      if (q0) go();
+    }, 0);
     return h('div', {},
-      h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary need-idle', text: t('search'), onclick: go })),
+      h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary', text: t('search'), onclick: go })),
       h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('getSourceYt') }), h('div', { class: 'spacer' }), h('span', { class: 'lbl', text: t('format') }), fmtSeg()),
       out);
   };
@@ -567,31 +591,20 @@ export async function openDownload(prefill = '', startTab = null) {
         status.textContent = t('dlNeedLink');
         return;
       }
-      if (running) return;
       log.classList.add('hidden');
       status.textContent = t('getChecking');
       const kind = await api.resolveLink(link);
       if (!kind.ok) return fail(t('dlFailed'), kind.error);
+      status.textContent = '';
       if (kind.kind === 'spotify') {
-        status.textContent = '';
         listTitle = kind.title || '';
-        results = kind.items;
-        out.replaceChildren(h('p', { class: 'hint', text: t('spotifyNote') }), resultList(results, { playlist: whole.checked ? listTitle : '' }));
+        out.replaceChildren(h('p', { class: 'hint', text: t('spotifyNote') }), resultList(kind.items, { playlist: whole.checked ? listTitle : '' }));
         return;
       }
-      setBusy(true);
-      bar.classList.remove('hidden');
-      bar.firstChild.style.width = '0%';
-      status.textContent = t('dlStarting');
-      const r = kind.kind === 'direct'
-        ? await api.downloadDirect({ url: link, dir: S.settings.dlDir })
-        : await api.download({ url: link, format: fmt, wholeList: whole.checked, dir: S.settings.dlDir });
-      setBusy(false);
-      if (r.ok) {
-        bar.firstChild.style.width = '100%';
-        status.textContent = t('dlDone', { n: r.files.length });
-        url.value = '';
-      } else fail(r.error === 'notAudio' ? t('getNotAudio') : t('dlFailed'), [r.error, r.log].filter(Boolean).join('\n\n'));
+      const label = link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60);
+      if (kind.kind === 'direct') J.add('direct', { url: link, dir: S.settings.dlDir }, label);
+      else J.add('url', { url: link, format: fmt, wholeList: whole.checked, dir: S.settings.dlDir }, label);
+      url.value = '';
     };
     url.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -601,7 +614,7 @@ export async function openDownload(prefill = '', startTab = null) {
     });
     setTimeout(() => url.focus(), 0);
     return h('div', {},
-      h('label', { class: 'field' }, h('span', { text: t('getLinkLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary need-idle', text: t('dlStart'), onclick: go }))),
+      h('label', { class: 'field' }, h('span', { text: t('getLinkLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary', text: t('dlStart'), onclick: go }))),
       h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('format') }), fmtSeg(), h('div', { class: 'spacer' }), h('label', { class: 'check' }, whole, t('dlWhole'))),
       out);
   };
@@ -617,31 +630,21 @@ export async function openDownload(prefill = '', startTab = null) {
         status.textContent = t('dlNeedLink');
         return;
       }
-      if (running) return;
       log.classList.add('hidden');
       status.textContent = t('getChecking');
       const kind = await api.resolveLink(link);
       if (!kind.ok) return fail(t('dlFailed'), kind.error);
+      status.textContent = '';
       if (kind.kind === 'spotify') {
-        status.textContent = '';
         listTitle = kind.title || 'Spotify';
-        results = kind.items;
-        out.replaceChildren(h('div', { class: 'pl-head' }, h('b', { text: listTitle }), h('span', { class: 'sub', text: t('songsN', { n: results.length }) })),
-          h('div', { class: 'w-actions' }, h('button', { class: 'btn primary need-idle', onclick: () => fetchItems(results, listTitle) }, icon('download', 15), t('getPlaylistAll', { n: results.length }))),
-          resultList(results, { playlist: listTitle }));
+        const items = kind.items;
+        out.replaceChildren(h('div', { class: 'pl-head' }, h('b', { text: listTitle }), h('span', { class: 'sub', text: t('songsN', { n: items.length }) })),
+          h('div', { class: 'w-actions' }, h('button', { class: 'btn primary', onclick: () => fetchItems(items, listTitle) }, icon('download', 15), t('getPlaylistAll', { n: items.length }))),
+          resultList(items, { playlist: listTitle }));
         return;
       }
-      setBusy(true);
-      bar.classList.remove('hidden');
-      bar.firstChild.style.width = '0%';
-      status.textContent = t('dlStarting');
-      const r = await api.download({ url: link, format: fmt, wholeList: true, dir: S.settings.dlDir });
-      setBusy(false);
-      if (r.ok) {
-        bar.firstChild.style.width = '100%';
-        status.textContent = t('dlDone', { n: r.files.length });
-        url.value = '';
-      } else fail(t('dlFailed'), [r.error, r.log].filter(Boolean).join('\n\n'));
+      J.add('url', { url: link, format: fmt, wholeList: true, dir: S.settings.dlDir }, link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60));
+      url.value = '';
     };
     url.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -651,7 +654,7 @@ export async function openDownload(prefill = '', startTab = null) {
     });
     setTimeout(() => url.focus(), 0);
     return h('div', {},
-      h('label', { class: 'field' }, h('span', { text: t('getPlaylistLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary need-idle', text: t('getPlaylistGo'), onclick: go }))),
+      h('label', { class: 'field' }, h('span', { text: t('getPlaylistLabel') }), h('div', { class: 'get-search' }, url, h('button', { class: 'btn primary', text: t('getPlaylistGo'), onclick: go }))),
       h('div', { class: 'dl-row' }, h('span', { class: 'lbl', text: t('format') }), fmtSeg(), h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: async () => {
           const r = await api.importM3u();
@@ -681,30 +684,28 @@ export async function openDownload(prefill = '', startTab = null) {
       } }, icon('folder', 16), t('importFolder')),
       h('button', { class: 'btn', onclick: () => api.addFolder() }, icon('plus', 16), t('addMusicFolder'))));
 
-  const show = (id) => {
+  const show = (id, o = {}) => {
     tab = id;
     S.settings.getTab = id;
     saveSettings();
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
     status.textContent = '';
     log.classList.add('hidden');
-    pane.replaceChildren(id === 'search' ? searchPane() : id === 'link' ? linkPane() : id === 'playlist' ? playlistPane() : filesPane());
+    J.stopPreview();
+    pane.replaceChildren(id === 'search' ? searchPane(o.search || '') : id === 'link' ? linkPane() : id === 'playlist' ? playlistPane() : filesPane());
   };
   for (const [id, label, ic] of [['search', t('getSearch'), 'search'], ['link', t('getLink'), 'link'], ['playlist', t('getPlaylist'), 'list'], ['files', t('getFiles'), 'file']]) {
     tabs.append(h('button', { 'data-id': id, onclick: () => show(id) }, icon(ic, 14), label));
   }
-  show(tab);
-  const body = h('div', { class: 'dl no-enter' }, tabs, pane, folderRow(), h('p', { class: 'hint', text: t('dlNote') }), bar, status, log);
-  await dialog({ title: t('getTitle'), body, wide: true, className: 'get-dialog', onOpen: (card, close) => {
-    closeBtn.onclick = () => {
-      if (running) api.cancelDownload();
-      else close(null);
-    };
-    card.append(h('div', { class: 'dialog-buttons' }, closeBtn));
-  } });
-  off();
-  offItem();
-  if (running) api.cancelDownload();
+  show(opts.search ? 'search' : tab, opts);
+  paintJobs();
+  const body = h('div', { class: 'dl no-enter' }, tabs, pane, folderRow(), h('p', { class: 'hint', text: t('dlNote') }), status, log, jobsBox);
+  dlOpen = { focus: (st, o = {}) => show(o.search ? 'search' : st || tab, o) };
+  await dialog({ title: t('getTitle'), body, wide: true, className: 'get-dialog', buttons: [{ label: t('close'), value: null }] });
+  // Fenster zu: Downloads laufen weiter, nur das Vorhören hört auf
+  J.stopPreview();
+  offJobs();
+  offPrev();
   dlOpen = false;
 }
 
@@ -756,3 +757,96 @@ export async function editTags(path) {
 }
 
 export { titleOf, $ };
+
+// ---------------------------------------------------------------- Exportieren (Tempo, Slowed + Reverb, Nightcore)
+export async function openExport(paths) {
+  if (!paths || !paths.length) return;
+  let effect = S.settings.exportEffect || 'slowed';
+  let format = S.settings.exportFormat || 'mp3';
+  let rate = S.settings.exportRate || 1.25;
+  let keepPitch = !!S.settings.exportKeepPitch;
+  let dir = S.settings.exportDir || '';
+  let addToLibrary = !!S.settings.exportAddLib;
+  const custom = h('div', { class: 'export-custom' });
+  const seg = (items, cur, set) => h('div', { class: 'seg' }, items.map(([v, l]) => h('button', { class: v === cur ? 'on' : '', text: l, onclick: (e) => {
+    set(v);
+    e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget));
+  } })));
+  const paintCustom = () => {
+    if (effect !== 'tempo') return custom.replaceChildren();
+    const val = h('span', { class: 'val', text: `${rate.toFixed(2).replace('.', ',')}×` });
+    const r = h('input', { type: 'range', min: 0.5, max: 2, step: 0.05, value: rate, oninput: (e) => {
+      rate = Number(e.target.value);
+      val.textContent = `${rate.toFixed(2).replace('.', ',')}×`;
+    } });
+    custom.replaceChildren(h('div', { class: 'export-rate' }, h('span', { class: 'lbl', text: t('exportSpeed') }), r, val),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: keepPitch, onchange: (e) => (keepPitch = e.target.checked) }), t('exportKeepPitch')));
+  };
+  const dirLabel = h('span', { class: 'path', text: dir || t('exportDefaultDir') });
+  const first = songOf(paths[0]);
+  const body = h('div', { class: 'export' },
+    h('p', { class: 'dialog-text', text: paths.length === 1 ? titleOf(first, paths[0]) : t('songsN', { n: paths.length }) }),
+    h('div', { class: 'field' }, h('span', { text: t('exportEffect') }), seg([['slowed', t('fxSlowed')], ['nightcore', 'Nightcore'], ['tempo', t('exportTempo')]], effect, (v) => {
+      effect = v;
+      paintCustom();
+    })),
+    custom,
+    h('div', { class: 'field' }, h('span', { text: t('format') }), seg([['mp3', 'MP3'], ['m4a', 'M4A'], ['opus', 'Opus'], ['flac', 'FLAC'], ['wav', 'WAV']], format, (v) => (format = v))),
+    h('div', { class: 'folder-row' }, icon('folder', 16), dirLabel, h('button', { class: 'btn small', text: t('browse'), onclick: async () => {
+      const d = await api.pickFolder({ title: t('exportDir'), current: dir });
+      if (d) {
+        dir = d;
+        dirLabel.textContent = d;
+      }
+    } })),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: addToLibrary, onchange: (e) => (addToLibrary = e.target.checked) }), t('exportAddLib')),
+    h('p', { class: 'hint', text: t('exportHint') }));
+  paintCustom();
+  const ok = await dialog({ title: t('exportTitle'), body, buttons: [{ label: t('cancel'), value: null }, { label: t('exportStart'), value: 'ok', primary: true }] });
+  if (ok !== 'ok') return;
+  Object.assign(S.settings, { exportEffect: effect, exportFormat: format, exportRate: rate, exportKeepPitch: keepPitch, exportDir: dir, exportAddLib: addToLibrary });
+  saveSettings();
+  const name = effect === 'slowed' ? t('fxSlowed') : effect === 'nightcore' ? 'Nightcore' : `${rate.toFixed(2).replace('.', ',')}×`;
+  const what = paths.length === 1 ? titleOf(first, paths[0]) : t('songsN', { n: paths.length });
+  J.add('export', { paths, effect: effect === 'tempo' ? 'tempo' : effect, rate, keepPitch, format, dir, addToLibrary }, `${what} · ${name}`);
+  toast(t('exportQueued'));
+}
+
+// ---------------------------------------------------------------- Teilen: Link mit den Angaben (keine Datei)
+export const SHARE_BASE = 'https://mert.win/tune/s/';
+export function shareLink(s) {
+  const q = new URLSearchParams();
+  q.set('t', s.title || '');
+  if (s.artist) q.set('a', s.artist);
+  if (s.album) q.set('al', s.album);
+  if (s.year) q.set('y', String(s.year));
+  if (s.duration) q.set('d', String(Math.round(s.duration)));
+  // hinter dem # : landet in keinem Server-Protokoll
+  return `${SHARE_BASE}#${q.toString()}`;
+}
+export async function openShare(path) {
+  const s = songOf(path);
+  if (!s) return;
+  const info = { title: titleOf(s, path), artist: s.artist || '', album: s.album || '', year: s.year || 0, duration: s.duration || 0 };
+  const link = shareLink(info);
+  const input = h('input', { class: 'input share-link', value: link, readonly: true, onfocus: (e) => e.target.select() });
+  const url = coverUrl(s);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      input.select();
+      document.execCommand('copy');
+    }
+    toast(t('linkCopied'));
+  };
+  const body = h('div', { class: 'share' },
+    h('div', { class: 'share-card' },
+      url ? h('img', { src: url, alt: '' }) : h('div', { class: 'ph', html: svg('note', 32) }),
+      h('div', { class: 'tt' }, h('b', { text: info.title }), h('span', { class: 'sub', text: [info.artist, info.album].filter(Boolean).join(' · ') }))),
+    h('div', { class: 'get-search' }, input, h('button', { class: 'btn primary', onclick: copy }, icon('copy', 15), t('copyLink'))),
+    h('p', { class: 'hint', text: t('shareHint') }));
+  await dialog({ title: t('share'), body, buttons: [{ label: t('openInBrowser'), value: 'open' }, { label: t('close'), value: null }] }).then((v) => {
+    if (v === 'open') api.openExternal(link);
+  });
+}

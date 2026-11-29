@@ -18,6 +18,9 @@ Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid
 - **Cover suchen** – fehlende Cover bei iTunes, Deezer und MusicBrainz/Cover Art Archive finden (Rechtsklick → „Cover suchen …“ oder alle auf einmal). Nach dem Import automatisch, aber nur bei sicherem Treffer. Auf Wunsch auch direkt in die Datei.
 - **Globale Tastenkürzel** – Abspielen/Pause, Weiter, Zurück, Lautstärke, Stumm, Gefällt mir, Mischen, Wiederholen, Jetzt läuft und Fenster zeigen – auch wenn Tuneline im Hintergrund ist. Frei belegbar (Standard: Strg+Alt+Leertaste, Strg+Alt+→/←/↑/↓ …), Konflikte werden angezeigt.
 - **Musik holen** – auf YouTube oder Spotify suchen, Links zu Songs, Alben und Playlists einfügen oder MP3-Direktlinks laden. Dafür nutzt Tuneline [yt-dlp](https://github.com/yt-dlp/yt-dlp), das beim ersten Benutzen geladen wird. Lad nur herunter, was du darfst.
+- **Downloads im Hintergrund** – „Musik holen“ einfach schließen, die Warteschlange läuft weiter; Fortschritt in der Seitenleiste. Treffer vorher **vorhören**.
+- **Exportieren mit Effekt** – Songs, Alben und Playlists als Slowed + Reverb, Nightcore oder in eigenem Tempo speichern (MP3, M4A, Opus, FLAC, WAV).
+- **Teilen** – Link zu einer Seite mit den Song-Angaben (keine Datei); von dort auf YouTube oder direkt in Tuneline öffnen.
 - **Songtexte** – synchron mitlaufend von [LRCLIB](https://lrclib.net).
 - **Statistik und Rückblick** – Hörzeit, Top-Songs und Top-Interpreten für Woche, Monat und Jahr.
 - **Tempo und Effekte** – 0,75× bis 1,5×, Nightcore, Slowed + Reverb.
