@@ -167,7 +167,7 @@ module.exports = {
   modeLight: ["Light", "Hell", "Claro", "Clair", "Chiaro", "Claro", "Licht", "Jasny", "Açık", "Светлое", "ライト", "浅色"],
   modeDark: ["Dark", "Dunkel", "Oscuro", "Sombre", "Scuro", "Escuro", "Donker", "Ciemny", "Koyu", "Тёмное", "ダーク", "深色"],
   setLook: ["Style", "Stil", "Estilo", "Style", "Stile", "Estilo", "Stijl", "Styl", "Stil", "Стиль", "スタイル", "风格"],
-  lookStandard: ["Classic", "Klassisch", "Clásico", "Classique", "Classico", "Clássico", "Klassiek", "Klasyczny", "Klasik", "Классический", "クラシック", "经典"],
+  lookStandard: ["Classic (old design)", "Klassisch (altes Design)", "Clásico (diseño anterior)", "Classique (ancien design)", "Classico (vecchio design)", "Clássico (design antigo)", "Klassiek (oud ontwerp)", "Klasyczny (stary wygląd)", "Klasik (eski tasarım)", "Классический (старый дизайн)", "クラシック（旧デザイン）", "经典（旧设计）"],
   lookAuto: ["Automatic (fits the system)", "Automatisch (passend zum System)", "Automático (según el sistema)", "Automatique (selon le système)", "Automatico (in base al sistema)", "Automático (conforme o sistema)", "Automatisch (past bij het systeem)", "Automatyczny (zgodny z systemem)", "Otomatik (sisteme uygun)", "Автоматически (по системе)", "自動（システムに合わせる）", "自动（匹配系统）"],
   lookFluent: ["Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11", "Windows 11"],
   lookAdwaita: ["GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME", "GNOME"],

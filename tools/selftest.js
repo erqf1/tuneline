@@ -335,6 +335,17 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     await sleep(300);
     check('GNOME: eigene Symbole, Titel mittig in der Kopfleiste, Songs in Karte', await js('!document.querySelector(".fl") && !!document.querySelector("#side .nav svg") && (__tl.S.info.platform === "darwin" || getComputedStyle(document.querySelector(".tb-side")).justifyContent === "center") && getComputedStyle(document.documentElement).getPropertyValue("--side-w").trim() === "260px"'));
     await shot('09c-gnome');
+    // jederzeit zurück zum alten Design (Klassisch), mit Angebot zum Neustart für den Fensterrahmen
+    await js('void __tl.D.openSettings("general")');
+    await sleep(300);
+    await js('(() => { const sel = [...document.querySelectorAll(".dialog select")].find((x) => [...x.options].some((o) => o.value === "adwaita")); sel.value = "standard"; sel.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()');
+    await sleep(400);
+    check('Zurück zum alten Design: Stil Klassisch sofort, Neustart wird angeboten', await js('__tl.S.settings.look === "standard" && document.documentElement.dataset.look === "standard" && !document.querySelector(".fl") && (__tl.S.info.platform === "darwin" || [...document.querySelectorAll(".dialog .btn")].some((b) => b.textContent === __tl.t("restartNow")))'));
+    check('Neustart im Test abgeschaltet', (await js('window.api.relaunch()')) === false);
+    await js('(() => { const later = [...document.querySelectorAll(".dialog .btn")].find((b) => b.textContent === __tl.t("later")); if (later) later.click(); return 1; })()');
+    await sleep(250);
+    await js('document.querySelector(".overlay") && document.querySelector(".overlay").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))');
+    await sleep(250);
     await js('__tl.S.settings.look = "standard"; __tl.theme(); void __tl.D.openEq()');
     await sleep(300);
     check('Equalizer-Dialog', await js('document.querySelectorAll(".eq-band").length === 10'));

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   nowPlaying: (info) => invoke('app:now-playing', info),
   thumbIcons: (icons) => invoke('app:thumb-icons', icons),
   quit: () => invoke('app:quit'),
+  relaunch: () => invoke('app:relaunch'),
 
   library: () => invoke('lib:get'),
   onLibrary: (cb) => on('lib:changed', cb),

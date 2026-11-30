@@ -327,6 +327,13 @@ ipcMain.handle('app:thumb-icons', (_e, icons) => {
   setThumbar(false);
 });
 ipcMain.handle('app:quit', () => app.quit());
+// Neustart, z. B. damit ein anderer Stil (mit/ohne eigene Titelleiste) gleich ganz gilt
+ipcMain.handle('app:relaunch', () => {
+  if (selfTest) return false;
+  app.relaunch();
+  app.quit();
+  return true;
+});
 nativeTheme.on('updated', () => {
   send('app:system-theme', nativeTheme.shouldUseDarkColors);
   if (win && chrome.overlay) {

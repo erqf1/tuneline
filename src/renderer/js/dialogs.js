@@ -1,5 +1,5 @@
 // Dialoge: Einstellungen, Equalizer, Musik per Link, Angaben bearbeiten.
-import { h, $, dialog, toast } from './ui.js';
+import { h, $, dialog, toast, confirm } from './ui.js';
 import { icon, svg } from './icons.js';
 import { ACCENTS } from './theme.js';
 import { EQ_FREQS, EQ_PRESETS } from './player.js';
@@ -59,7 +59,14 @@ export async function openSettings(tab = 'general') {
       const before = A.skinChrome();
       set('look', x);
       // Fensterrahmen (eigene Titelleiste oder nicht) wechselt erst beim nächsten Start
-      if (A.skinChrome() !== before && A.skinChrome() !== !!(S.info.chrome && S.info.chrome.overlay)) toast(t('lookRestart'), { ms: 5000 });
+      // Farben, Schrift und Symbole wechseln sofort; der Fensterrahmen nach einem Neustart (auf Wunsch gleich)
+      if (A.skinChrome() !== before && A.skinChrome() !== !!(S.info.chrome && S.info.chrome.overlay)) {
+        confirm(t('setLook'), t('lookRestart'), [{ label: t('later'), value: 'cancel' }, { label: t('restartNow'), value: 'ok', primary: true }]).then(async (r) => {
+          if (r !== 'ok') return;
+          await saveSettings(true);
+          api.relaunch();
+        });
+      }
     }),
     h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('setAccent') }), h('div', { class: 'swatches' }, ACCENTS.map((c) => h('button', { class: `swatch${c === S.settings.accent ? ' on' : ''}`, style: { background: c }, onclick: (e) => {
       set('accent', c);
