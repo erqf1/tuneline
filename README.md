@@ -27,7 +27,8 @@ Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid
 - **Discord-Bot** – eigener Musik-Bot für deinen Server, der direkt in Tuneline läuft: `/play` mit Vorschlägen beim Tippen (YouTube, Spotify-, SoundCloud-Links – nimmt die normale Song-Version statt Musikvideo oder Let's Play), `/library` und `/playlist` aus deiner Bibliothek, `/sync` spielt genau mit, was Tuneline gerade spielt – mit Equalizer, Effekten und Lautstärke, Tuneline selbst ist dann stumm. Ein einziges Player-Panel im Kanal, das sich selbst aktualisiert, dazu `/filter` (Bassboost, Nightcore, Slowed + Reverb, Vaporwave, 8D), `/seek`, `/lyrics`, `/autoplay`, `/247`. Dashboard mit Sprachkanälen, Zuhörern und Warteschlange.
 - **Handy-Fernbedienung** – QR-Code scannen und Tuneline im WLAN vom Handy steuern. Die [Handy-App](https://github.com/erqf1/tuneline-mobile) holt sich darüber Songs und Playlists.
 - **Aufräumen** – Duplikate finden, Dateien in den Papierkorb löschen. Den Discord-Status kannst du einschalten, er ist standardmäßig aus.
-- **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Stil Acryl, Akzentfarbe, 12 Sprachen. Neues Logo: eine Schallplatte mit Tonarm (`assets/logo/`).
+- **Sieht aus wie das System** (1.6): unter Windows wie ein Windows-11-Programm (Titelleiste mit den Fensterknöpfen von Windows, Mica, Segoe UI Variable, Windows-Symbole), unter Linux im GNOME-Stil (libadwaita: Kopfleisten, runde Knöpfe, Listen in Karten). Unter Einstellungen → Stil auch Klassisch und Acryl.
+- **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Akzentfarbe, 12 Sprachen. Neues Logo: eine Schallplatte mit Tonarm (`assets/logo/`).
 
 Aus Vidline umgestiegen? Beim ersten Start übernimmt Tuneline die Bibliothek, Cover und Playlists des alten Musik-Plugins automatisch.
 
@@ -46,7 +47,7 @@ npm start
 - `src/ytsearch.js` – schnelle YouTube-Suche mit Bewertung (normale Song-Version zuerst)
 - `tools/bot-entry.js` – Discord-Bot
 - `src/renderer/js/player.js` – zwei Audio-Decks für Überblenden, Web Audio mit Equalizer und Analyse
-- `npx electron . --selftest <ordner>` – unsichtbarer, stummer Selbsttest (über 120 Prüfungen, erzeugt Test-Songs mit FFmpeg)
+- `npx electron . --selftest <ordner>` – unsichtbarer, stummer Selbsttest (über 150 Prüfungen, erzeugt Test-Songs mit FFmpeg)
 - `npx electron . --siteshots <ordner>` – Bilder für die Website
 
 ## Lizenz

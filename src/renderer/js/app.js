@@ -1,7 +1,7 @@
 // Tuneline - Oberfläche: Seitenleiste, Ansichten, Warteschlange, Player-Leiste, Medientasten.
 import { h, $, showMenu, prompt, confirm, toast, dialogOpen, menuOpen, closeMenus } from './ui.js';
-import { applyTheme } from './theme.js';
-import { icon, svg, logoSvg } from './icons.js';
+import { applyTheme, skinOf } from './theme.js';
+import { icon, svg, logoSvg, useGlyphs } from './icons.js';
 import { EQ_PRESETS } from './player.js';
 import {
   S, api, t, saveSettings, setLibrary, onChange, songOf, titleOf, artistOf, coverUrl, fmtTime, albumKey, albums, sortAlbumTracks,
@@ -19,13 +19,15 @@ window.addEventListener('error', (e) => (window.__errors = window.__errors || []
 window.addEventListener('unhandledrejection', (e) => (window.__errors = window.__errors || []).push(String(e.reason && e.reason.message || e.reason)));
 const history = [];
 let dragDepth = 0;
+let glyphsOn = false;
+let built = false;
 
 // ---------------------------------------------------------------- Einstellungen
 function withDefaults(s) {
   const lang = (navigator.language || 'en').slice(0, 2);
   const out = {
     language: ['en', 'de', 'es', 'fr', 'it', 'pt', 'nl', 'pl', 'tr', 'ru', 'ja', 'zh'].includes(lang) ? lang : 'en',
-    mode: 'system', look: 'standard', accent: '#84cc16',
+    mode: 'system', look: 'auto', accent: '#84cc16',
     volume: 0.8, shuffle: false, repeat: 'off', crossfade: 0, normalize: false, resume: true,
     eq: { on: false, preset: 'flat', gains: EQ_PRESETS.flat.slice() },
     sort: { key: 'added', dir: -1 }, albumSort: 'name', visual: 'off', showQueue: false,
@@ -40,9 +42,28 @@ function withDefaults(s) {
   }
   return out;
 }
+function skin() {
+  return skinOf(S.settings.look, S.info.platform);
+}
 function theme() {
   const dark = S.settings.mode === 'dark' || (S.settings.mode === 'system' && S.info.dark);
-  applyTheme(S.settings.accent, dark, S.settings.look);
+  const sk = skin();
+  applyTheme(S.settings.accent, dark, sk);
+  const root = document.documentElement;
+  root.dataset.platform = S.info.platform;
+  // eigene Titelleiste, die Fensterknöpfe zeichnet das System darüber (Windows 11 / GNOME)
+  root.dataset.chrome = S.info.chrome && S.info.chrome.overlay ? 'overlay' : 'native';
+  root.dataset.mica = S.info.chrome && S.info.chrome.mica && sk === 'fluent' ? 'on' : 'off';
+  // Windows-Symbole gibt es nur unter Windows
+  const g = sk === 'fluent' && S.info.platform === 'win32';
+  if (g !== glyphsOn) {
+    glyphsOn = g;
+    useGlyphs(g);
+    if (built) {
+      build();
+      V.render();
+    }
+  }
   document.documentElement.dataset.motion = S.settings.motion === false ? 'off' : 'on';
 }
 
@@ -54,6 +75,8 @@ const actions = {
   },
   saveSettings: () => saveSettings(),
   theme,
+  // braucht dieses Aussehen eine eigene Titelleiste? (Windows 11 / GNOME, nicht unter macOS)
+  skinChrome: () => ['fluent', 'adwaita'].includes(skin()) && S.info.platform !== 'darwin',
   logo: logoSvg,
   rebuild: () => {
     build();
@@ -257,20 +280,34 @@ function renderTop() {
       V.focusTable();
     }
   });
+  const backBtn = h('button', { class: 'icon-btn back-btn', title: t('back'), onclick: back }, icon('back', 18));
+  const qBtn = h('button', { id: 'q-btn', class: `icon-btn ${S.settings.showQueue ? 'on' : ''}`, title: `${t('queue')} (Q)`, onclick: toggleQueue }, icon('queue', 18));
+  const tb = $('#titlebar');
+  if (tb) {
+    // Titelleiste wie bei Windows-/GNOME-Programmen: links Zurück + Name, Suche in der Mitte, rechts Platz für die Fensterknöpfe
+    tb.replaceChildren(
+      h('div', { class: 'tb-side' }, backBtn, h('span', { class: 'tb-logo', html: logoSvg(16) }), h('span', { class: 'tb-name', text: 'Tuneline' })),
+      h('div', { class: 'tb-main' }, h('label', { class: 'search-wrap' }, icon('search', 16), search), qBtn),
+      h('div', { class: 'tb-caption' }));
+    return;
+  }
   $('#topbar').replaceChildren(
-    h('button', { class: 'icon-btn', title: t('back'), onclick: back }, icon('back', 18)),
+    backBtn,
     h('label', { class: 'search-wrap' }, icon('search', 16), search),
     h('div', { class: 'spacer' }),
-    h('button', { id: 'q-btn', class: `icon-btn ${S.settings.showQueue ? 'on' : ''}`, title: `${t('queue')} (Q)`, onclick: toggleQueue }, icon('queue', 18)));
+    qBtn);
 }
 
 function build() {
   document.documentElement.lang = S.settings.language;
+  const overlay = document.documentElement.dataset.chrome === 'overlay';
   $('#app').replaceChildren(
+    overlay ? h('header', { id: 'titlebar' }) : '',
     h('aside', { id: 'side' }),
-    h('main', { id: 'main' }, h('div', { id: 'topbar' }), h('div', { id: 'content' })),
+    h('main', { id: 'main' }, overlay ? '' : h('div', { id: 'topbar' }), h('div', { id: 'content' })),
     h('aside', { id: 'queue', class: S.settings.showQueue ? '' : 'hidden' }),
     h('footer', { id: 'bar' }));
+  built = true;
   renderSide();
   renderTop();
   renderQueue();
@@ -878,7 +915,7 @@ async function main() {
   }
   openFiles(await api.initialFiles());
   if (S.info.selfTest) {
-    window.__tl = { X, S, P, t, DC, J, saberColor, applySaber, open, render: V.render, N, D, actions, theme, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
+    window.__tl = { X, S, P, t, DC, J, saberColor, applySaber, open, render: V.render, N, D, actions, theme, skin, renderQueue, toggleQueue, albums, sortAlbumTracks, albumKey };
   }
 }
 

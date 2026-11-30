@@ -19,6 +19,8 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
   };
   const shot = async (name) => {
     await js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    // Einblendungen sofort beenden (unsichtbare Fenster spielen sie nicht immer ab)
+    await js('document.getAnimations().forEach((a) => { try { if (Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish(); } catch {} }); 1');
     await sleep(400);
     win.webContents.invalidate();
     await sleep(150);
@@ -32,6 +34,17 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     win.setContentSize(1440, 900);
     await until(() => js('!!window.__tl'));
     await js('__tl.S.settings.language = "' + (process.env.TUNELINE_LANG || 'de') + '"; __tl.actions.rebuild()');
+    const gnomeBtns = (fg, bg) => {
+      const c = (x, d) => `<circle cx="${x}" cy="12" r="12" fill="${bg}"/><path d="${d}" stroke="${fg}" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="24">${c(12, 'M8 15.5h8')}${c(48, 'M44 8.5h8v7h-8z')}${c(84, 'M80.5 8.5l7 7M87.5 8.5l-7 7')}</svg>`;
+      return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+    };
+    const capCss = `
+      .tb-caption { display: flex; align-items: center; justify-content: flex-end; overflow: hidden; }
+      :root[data-look="fluent"] .tb-caption::before { content: "\\E921\\E922\\E8BB"; width: 138px; flex: none; text-indent: 18px; letter-spacing: 36px; white-space: nowrap; overflow: hidden; font: 10px/1 "Segoe Fluent Icons"; color: var(--text); }
+      :root[data-look="adwaita"] .tb-caption::before { content: ""; width: 96px; height: 24px; margin-right: 12px; flex: none; background: ${gnomeBtns('#ffffff', 'rgba(255,255,255,0.1)')}; }
+      :root[data-look="adwaita"][data-theme="light"] .tb-caption::before { background: ${gnomeBtns('#2e3436', 'rgba(0,0,6,0.08)')}; }`;
+    await js(`(() => { const st = document.createElement('style'); st.textContent = ${JSON.stringify(capCss)}; document.head.append(st); return 1; })()`);
     const demo = process.env.TUNELINE_DEMO;
     lib.addFolder(demo);
     await until(() => lib.songs.length >= 30 && !lib.total, 60000);
@@ -108,6 +121,8 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     await shot('download');
     await closeDialog();
     await js(`void __tl.D.editTags(${JSON.stringify(tracks[1])})`);
+    await sleep(300);
+    await js('(() => { const p = document.querySelector(".path-hint"); if (p) p.textContent = __tl.S.info.platform === "win32" ? "C:\\\\Users\\\\Du\\\\Music\\\\Lumen Kollektiv\\\\Nachtfahrt\\\\02 Rücklichter.mp3" : "~/Music/Lumen Kollektiv/Nachtfahrt/02 Rücklichter.mp3"; return 1; })()');
     await shot('tags');
     await closeDialog();
     // Statistik mit erfundenem Verlauf der letzten Wochen
@@ -116,8 +131,12 @@ module.exports = async function siteshots(win, dir, { lib, app }) {
     await shot('stats');
     await js('__tl.S.settings.mode = "light"; __tl.theme(); __tl.open("artists")');
     await shot('light');
-    await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "acryl"; __tl.theme(); __tl.open("home")');
-    await shot('acryl');
+    await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "adwaita"; __tl.theme(); __tl.open("home")');
+    await sleep(600);
+    await shot('linux');
+    await js('__tl.S.settings.mode = "light"; __tl.theme(); __tl.open("album", ' + JSON.stringify(nacht.key) + ')');
+    await sleep(600);
+    await shot('linux-light');
   } catch (e) {
     console.log('Fehler:', e && e.stack ? e.stack : e);
     app.exit(1);

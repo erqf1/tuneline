@@ -51,6 +51,20 @@ const P = {
   layout: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="6" y="12" width="5" height="5" rx="1"/><path d="M14 13h4M14 16h3"/>',
 };
 
+// Windows 11: die Symbole von Windows selbst (Schrift Segoe Fluent Icons, gehört zu Windows und wird nicht mitgeliefert)
+const GLYPH = {
+  play: 'E768', pause: 'E769', prev: 'E892', next: 'E893', shuffle: 'E8B1', repeat: 'E8EE', repeat1: 'E8ED', volume: 'E995', volLow: 'E993', mute: 'E74F',
+  queue: 'E90B', eq: 'E9E9', heart: 'EB51', heartFill: 'EB52', plus: 'E710', search: 'E721', settings: 'E713', download: 'E896', folder: 'E8B7', file: 'E8A5',
+  note: 'EC4F', album: 'E93C', artist: 'E77B', list: 'E142', clock: 'E81C', fire: 'E945', close: 'E711', more: 'E712', trash: 'E74D', edit: 'E70F', back: 'E72B',
+  expand: 'E740', collapse: 'E73F', moon: 'E708', link: 'E71B', check: 'E73E', down: 'E70D', sort: 'E8CB', grip: 'E784', copy: 'E8C8', share: 'E72D', open: 'E8A7',
+  alert: 'E7BA', home: 'E80F', chart: 'E9D2', phone: 'E8EA', wave: 'E916', layout: 'E8A1',
+};
+let glyphs = false;
+/** true: Windows-Symbole statt eigener Linien-Symbole */
+export function useGlyphs(on) {
+  glyphs = !!on;
+}
+
 export function icon(name, size = 18) {
   const el = document.createElement('span');
   el.className = 'ico';
@@ -59,6 +73,7 @@ export function icon(name, size = 18) {
   return el;
 }
 export function svg(name, size = 18) {
+  if (glyphs && GLYPH[name]) return `<i class="fl" aria-hidden="true" style="font-size:${Math.round(size * 0.89)}px">&#x${GLYPH[name]};</i>`;
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 

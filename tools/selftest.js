@@ -219,10 +219,10 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     await shot('05c-jetzt-laeuft-leuchten');
     await js('__tl.S.settings.visual = "off"; __tl.N.close()');
     await sleep(300);
-    await js('document.querySelector("#b-play svg").dispatchEvent(new MouseEvent("click", { bubbles: true }))');
+    await js('document.querySelector("#b-play svg, #b-play .fl").dispatchEvent(new MouseEvent("click", { bubbles: true }))');
     await sleep(300);
     check('Klick auf Play öffnet Jetzt läuft nicht', await js('!document.querySelector("#now")'));
-    await js('document.querySelector("#b-shuffle svg").dispatchEvent(new MouseEvent("click", { bubbles: true })); document.querySelector("#b-shuffle svg") && document.querySelector("#b-shuffle").click()');
+    await js('document.querySelector("#b-shuffle svg, #b-shuffle .fl").dispatchEvent(new MouseEvent("click", { bubbles: true })); document.querySelector("#b-shuffle svg, #b-shuffle .fl") && document.querySelector("#b-shuffle").click()');
     await sleep(200);
     check('Klick auf Mischen öffnet Jetzt läuft nicht', await js('!document.querySelector("#now")'));
     await js('__tl.P.setVolume(1.6)');
@@ -319,6 +319,22 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
     await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "acryl"; __tl.theme()');
     await sleep(300);
     await shot('09-acryl');
+    // 1.6: Aussehen wie das System
+    await js('__tl.S.settings.look = "auto"; __tl.theme()');
+    await sleep(200);
+    check('Aussehen Automatisch: Windows 11 unter Windows, GNOME unter Linux', await js('__tl.skin() === ({ win32: "fluent", linux: "adwaita" }[__tl.S.info.platform] || "standard") && document.documentElement.dataset.look === __tl.skin()'));
+    check('Eigene Titelleiste mit Suche (Fensterknöpfe vom System)', await js('__tl.S.info.platform === "darwin" || (document.documentElement.dataset.chrome === "overlay" && !!document.querySelector("#titlebar .search-wrap #search") && !document.querySelector("#topbar") && !!document.querySelector("#titlebar .back-btn"))'));
+    if (process.platform === 'win32') {
+      check('Windows 11: Symbole aus Segoe Fluent Icons', await js('!!document.querySelector("#side .nav .fl") && !!document.querySelector("#bar .play-btn .fl") && document.fonts.check(\'16px "Segoe Fluent Icons"\')'));
+      check('Windows 11: Navigation mit Strich links, Inhalt mit runder Ecke', await js('getComputedStyle(document.querySelector("#side .nav.on"), "::before").width === "3px" && getComputedStyle(document.querySelector("#main")).borderTopLeftRadius === "8px"'));
+    }
+    await js('__tl.S.settings.mode = "light"; __tl.S.settings.accent = "#84cc16"; __tl.S.settings.look = "fluent"; __tl.theme()');
+    check('Akzent wird im Hellen lesbar abgedunkelt', await js('getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() !== "#84cc16"'));
+    await shot('09b-windows11-hell');
+    await js('__tl.S.settings.mode = "dark"; __tl.S.settings.look = "adwaita"; __tl.theme()');
+    await sleep(300);
+    check('GNOME: eigene Symbole, Titel mittig in der Kopfleiste, Songs in Karte', await js('!document.querySelector(".fl") && !!document.querySelector("#side .nav svg") && (__tl.S.info.platform === "darwin" || getComputedStyle(document.querySelector(".tb-side")).justifyContent === "center") && getComputedStyle(document.documentElement).getPropertyValue("--side-w").trim() === "260px"'));
+    await shot('09c-gnome');
     await js('__tl.S.settings.look = "standard"; __tl.theme(); void __tl.D.openEq()');
     await sleep(300);
     check('Equalizer-Dialog', await js('document.querySelectorAll(".eq-band").length === 10'));

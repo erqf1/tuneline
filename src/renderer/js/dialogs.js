@@ -55,7 +55,12 @@ export async function openSettings(tab = 'general') {
       openSettings('general');
     }),
     select(t('setMode'), S.settings.mode, [['system', t('modeSystem')], ['light', t('modeLight')], ['dark', t('modeDark')]], (x) => set('mode', x)),
-    select(t('setLook'), S.settings.look, [['standard', t('lookStandard')], ['acryl', t('lookAcryl')]], (x) => set('look', x)),
+    select(t('setLook'), S.settings.look, [['auto', t('lookAuto')], ['fluent', t('lookFluent')], ['adwaita', t('lookAdwaita')], ['standard', t('lookStandard')], ['acryl', t('lookAcryl')]], (x) => {
+      const before = A.skinChrome();
+      set('look', x);
+      // Fensterrahmen (eigene Titelleiste oder nicht) wechselt erst beim nächsten Start
+      if (A.skinChrome() !== before && A.skinChrome() !== !!(S.info.chrome && S.info.chrome.overlay)) toast(t('lookRestart'), { ms: 5000 });
+    }),
     h('div', { class: 'opt' }, h('div', { class: 'lbl', text: t('setAccent') }), h('div', { class: 'swatches' }, ACCENTS.map((c) => h('button', { class: `swatch${c === S.settings.accent ? ' on' : ''}`, style: { background: c }, onclick: (e) => {
       set('accent', c);
       e.currentTarget.parentElement.querySelectorAll('.swatch').forEach((s) => s.classList.remove('on'));

@@ -187,10 +187,37 @@ function setupProtocol() {
 }
 
 // ---------------------------------------------------------------- Fenster
+// Aussehen der Programme: Windows 11 (Fluent) unter Windows, GNOME (libadwaita) unter Linux
+function skinOf(look) {
+  if (look === 'fluent' || look === 'adwaita' || look === 'standard' || look === 'acryl') return look;
+  return process.platform === 'win32' ? 'fluent' : process.platform === 'linux' ? 'adwaita' : 'standard';
+}
+const isWin11 = process.platform === 'win32' && Number((os.release().split('.')[2]) || 0) >= 22000;
+let chrome = { overlay: false, mica: false };
+function overlayColors(dark) {
+  const skin = skinOf(settings.look);
+  if (skin === 'adwaita') return { color: dark ? '#1e1e1e' : '#ffffff', symbolColor: dark ? '#ffffff' : '#2e3436', height: 47 };
+  // unter Windows durchsichtig über Mica, sonst in der Fensterfarbe
+  const color = process.platform === 'win32' ? '#00000000' : dark ? '#202020' : '#f3f3f3';
+  return { color, symbolColor: dark ? '#ffffff' : '#1b1b1b', height: 48 };
+}
+function themeDark() {
+  return settings.mode === 'dark' || (settings.mode !== 'light' && nativeTheme.shouldUseDarkColors);
+}
+
 function createWindow() {
   const state = settings.window || {};
   const light = settings.mode === 'light' || (settings.mode !== 'dark' && !nativeTheme.shouldUseDarkColors);
+  nativeTheme.themeSource = settings.mode === 'light' || settings.mode === 'dark' ? settings.mode : 'system';
+  const skin = skinOf(settings.look);
+  // Eigene Titelleiste mit den Fensterknöpfen des Systems (Window Controls Overlay) für Windows 11 und GNOME
+  const overlay = (skin === 'fluent' || skin === 'adwaita') && process.platform !== 'darwin';
+  // Tests/Bilder: ohne Mica (ein unsichtbares Fenster sieht den Desktop nicht)
+  const mica = overlay && skin === 'fluent' && isWin11 && !selfTest;
+  chrome = { overlay, mica };
   win = new BrowserWindow({
+    ...(overlay ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColors(!light) } : {}),
+    ...(mica ? { backgroundMaterial: 'mica' } : {}),
     width: state.width || 1180,
     height: state.height || 760,
     x: state.x,
@@ -199,7 +226,7 @@ function createWindow() {
     minHeight: 500,
     show: false,
     title: 'Tuneline',
-    backgroundColor: light ? '#f3f4f2' : '#141614',
+    backgroundColor: mica ? '#00000000' : light ? '#f3f4f2' : '#141614',
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -263,6 +290,14 @@ function setThumbar(playing) {
 ipcMain.handle('settings:get', () => settings);
 ipcMain.handle('settings:set', (_e, next) => {
   settings = { ...next, window: settings.window };
+  nativeTheme.themeSource = settings.mode === 'light' || settings.mode === 'dark' ? settings.mode : 'system';
+  if (win && chrome.overlay) {
+    try {
+      win.setTitleBarOverlay(overlayColors(themeDark()));
+    } catch {
+      // ältere Systeme
+    }
+  }
   writeJson(userFile('settings.json'), settings);
   return true;
 });
@@ -270,6 +305,8 @@ ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   platform: process.platform,
   dark: nativeTheme.shouldUseDarkColors,
+  chrome,
+  win11: isWin11,
   selfTest: !!selfTest,
   musicDir: app.getPath('music'),
   // im Selbsttest nie die echte Vidline-Bibliothek anfassen
@@ -290,7 +327,16 @@ ipcMain.handle('app:thumb-icons', (_e, icons) => {
   setThumbar(false);
 });
 ipcMain.handle('app:quit', () => app.quit());
-nativeTheme.on('updated', () => send('app:system-theme', nativeTheme.shouldUseDarkColors));
+nativeTheme.on('updated', () => {
+  send('app:system-theme', nativeTheme.shouldUseDarkColors);
+  if (win && chrome.overlay) {
+    try {
+      win.setTitleBarOverlay(overlayColors(themeDark()));
+    } catch {
+      // ältere Systeme
+    }
+  }
+});
 
 // ---------------------------------------------------------------- IPC: Bibliothek
 ipcMain.handle('lib:get', () => lib.snapshot());
@@ -950,6 +996,14 @@ app.whenReady().then(() => {
     }
   }
   settings = readJson(userFile('settings.json'), {});
+  // 1.6: wer den alten Standard hatte, bekommt das zum System passende Aussehen
+  if (!settings.look16) {
+    if (!settings.look || settings.look === 'standard') settings.look = 'auto';
+    settings.look16 = true;
+  }
+  // Tests/Bilder: Aussehen und hell/dunkel vorgeben
+  if (selfTest && process.env.TUNELINE_LOOK) settings.look = process.env.TUNELINE_LOOK;
+  if (selfTest && process.env.TUNELINE_MODE) settings.mode = process.env.TUNELINE_MODE;
   lib = new Library(app.getPath('userData'), { nativeImage });
   lib.on('changed', () => send('lib:changed', lib.snapshot()));
   lib.on('progress', (p) => send('lib:progress', p));
