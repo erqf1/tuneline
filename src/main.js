@@ -17,7 +17,7 @@ const { t: tr } = require('./shared/i18n');
 const APP_ID = 'win.mert.Tuneline';
 const REPO = 'erqf1/tuneline';
 // --selftest <ordner>: Selbsttest; --siteshots <ordner>: Bilder für die Website (beides unsichtbar)
-const testArg = ['--selftest', '--siteshots'].find((a) => process.argv.includes(a));
+const testArg = ['--selftest', '--siteshots', '--record'].find((a) => process.argv.includes(a));
 const selfTest = testArg ? process.argv[process.argv.indexOf(testArg) + 1] : null;
 
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
@@ -990,7 +990,7 @@ app.whenReady().then(() => {
     }, 1500);
   }
   if (!selfTest && settings.botAuto && botToken()) setTimeout(() => getBot().start(botToken()), 2500);
-  if (selfTest) require(path.join(__dirname, '..', 'tools', testArg === '--siteshots' ? 'siteshots.js' : 'selftest.js'))(win, selfTest, { lib, dl, app, getBot, covers, applyCover, findMissingCovers, shortcuts: () => shortcutState });
+  if (selfTest) require(path.join(__dirname, '..', 'tools', { '--siteshots': 'siteshots.js', '--record': 'record.js' }[testArg] || 'selftest.js'))(win, selfTest, { lib, dl, app, getBot, covers, applyCover, findMissingCovers, shortcuts: () => shortcutState });
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
