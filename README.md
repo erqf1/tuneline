@@ -28,6 +28,7 @@ Tuneline ist der Nachfolger des Musik-Plugins von [Vidline](https://mert.win/vid
 - **Handy-Fernbedienung** – QR-Code scannen und Tuneline im WLAN vom Handy steuern. Die [Handy-App](https://github.com/erqf1/tuneline-mobile) holt sich darüber Songs und Playlists.
 - **Aufräumen** – Duplikate finden, Dateien in den Papierkorb löschen. Den Discord-Status kannst du einschalten, er ist standardmäßig aus.
 - **Sieht aus wie das System** (1.6): unter Windows wie ein Windows-11-Programm (Titelleiste mit den Fensterknöpfen von Windows, Mica, Segoe UI Variable, Windows-Symbole), unter Linux im GNOME-Stil (libadwaita: Kopfleisten, runde Knöpfe, Listen in Karten). Unter Einstellungen → Stil auch Klassisch und Acryl.
+- **Mit dem System starten** (1.7, Einstellung, standardmäßig aus): startet beim Anmelden unsichtbar (`--hidden`) mit Symbol im Infobereich; Songs gehen per Doppelklick sofort auf, Schließen versteckt nur. Windows/macOS über die Anmeldeelemente, Linux über `~/.config/autostart` (`src/autostart.js`).
 - **Schlaf-Timer**, **Weitermachen nach dem Neustart**, Hell/Dunkel, Akzentfarbe, 12 Sprachen. Neues Logo: eine Schallplatte mit Tonarm (`assets/logo/`).
 
 Aus Vidline umgestiegen? Beim ersten Start übernimmt Tuneline die Bibliothek, Cover und Playlists des alten Musik-Plugins automatisch.

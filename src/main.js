@@ -2,7 +2,8 @@
 
 // Tuneline - Hauptprozess: Fenster, Bibliothek, Dateien für den Player, Tags, Downloads und Updates.
 // Abspielen, Warteschlange, Equalizer und alle Ansichten leben im Renderer.
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeTheme, nativeImage, net, protocol, safeStorage, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, nativeTheme, nativeImage, net, protocol, safeStorage, globalShortcut } = require('electron');
+const createAutostart = require('./autostart');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -109,15 +110,63 @@ function openShare(sh) {
   if (win && !win.webContents.isLoading()) send('share:open', sh);
   else pendingShare = sh;
 }
+// ---------------------------------------------------------------- Mit dem System starten (1.7)
+// An: Start beim Anmelden unsichtbar (--hidden), Symbol im Infobereich, Schließen versteckt nur.
+// Dann ist alles schon geladen und Dateien gehen per Doppelklick sofort auf.
+let auto = null;
+let tray = null;
+let trayTemplate = null;
+let quitting = false;
+let revealed = false;
+let hiddenNow = false;
+function reveal() {
+  if (!win) return;
+  hiddenNow = false;
+  revealed = true;
+  // im Selbsttest nie ein Fenster zeigen
+  if (selfTest) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function quitForReal() {
+  quitting = true;
+  app.quit();
+}
+function updateTray() {
+  const want = !!settings.autostart || hiddenNow;
+  if (!want) {
+    if (tray && tray.destroy) tray.destroy();
+    tray = null;
+    trayTemplate = null;
+    return;
+  }
+  trayTemplate = [
+    { label: t('trayOpen'), click: reveal },
+    { label: t('playPause'), click: () => send('player:command', 'toggle') },
+    { type: 'separator' },
+    { label: t('trayQuit'), click: quitForReal },
+  ];
+  // im Selbsttest kein echtes Symbol in der Taskleiste
+  if (selfTest) {
+    tray = tray || { test: true };
+    return;
+  }
+  if (!tray) {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png')).resize({ width: 16, height: 16 }));
+    tray.setToolTip('Tuneline');
+    tray.on('click', reveal);
+  }
+  tray.setContextMenu(Menu.buildFromTemplate(trayTemplate));
+}
+
 if (!selfTest && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv, cwd) => {
     const list = filesFromArgs(argv, cwd);
     if (win) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
+      reveal();
       if (list.length) send('app:open-files', list);
       openShare(shareFromArgs(argv));
     }
@@ -241,7 +290,8 @@ function createWindow() {
   if (state.maximized) win.maximize();
   win.loadURL('tune://app/index.html');
   win.once('ready-to-show', () => {
-    if (!selfTest) win.show();
+    // unsichtbar gestartet (beim Anmelden): Fenster bleibt versteckt, bis man es braucht
+    if (!selfTest && !hiddenNow) win.show();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url);
@@ -260,7 +310,14 @@ function createWindow() {
   win.on('move', remember);
   win.on('maximize', remember);
   win.on('unmaximize', remember);
-  win.on('close', () => send('app:closing'));
+  win.on('close', (e) => {
+    send('app:closing');
+    // mit „Mit dem System starten“ nur verstecken, damit Dateien weiter sofort aufgehen
+    if (!quitting && settings.autostart) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
   win.on('closed', () => {
     win = null;
   });
@@ -289,7 +346,10 @@ function setThumbar(playing) {
 // ---------------------------------------------------------------- IPC: Einstellungen und App
 ipcMain.handle('settings:get', () => settings);
 ipcMain.handle('settings:set', (_e, next) => {
+  const wasAuto = !!settings.autostart;
   settings = { ...next, window: settings.window };
+  if (auto && !!settings.autostart !== wasAuto) auto.set(!!settings.autostart);
+  if (!!settings.autostart !== wasAuto || tray) updateTray();
   nativeTheme.themeSource = settings.mode === 'light' || settings.mode === 'dark' ? settings.mode : 'system';
   if (win && chrome.overlay) {
     try {
@@ -945,7 +1005,10 @@ function setupAutoUpdate() {
       detail: t('updateDetail'),
     });
     asking = false;
-    if (response === 0) autoUpdater.quitAndInstall();
+    if (response === 0) {
+      quitting = true;
+      autoUpdater.quitAndInstall();
+    }
     else writeJson(laterFile, { version: info.version, until: Date.now() + 14 * 24 * 3600 * 1000 });
   });
   setTimeout(check, 5000);
@@ -1037,9 +1100,14 @@ app.whenReady().then(() => {
     };
     autoTimer = setTimeout(flush, 4000);
   });
+  auto = createAutostart(app, { id: 'win.mert.Tuneline', name: 'Tuneline', testHome: selfTest ? path.join(selfTest, 'autostart') : null });
+  hiddenNow = auto.hiddenStart && !selfTest;
+  // Eintrag fehlt (z. B. nach Umzug des Programms): neu setzen
+  if (settings.autostart && !auto.get()) auto.set(true);
   setupProtocol();
   buildMenu();
   createWindow();
+  updateTray();
   applyShortcuts();
   setupAutoUpdate();
   if (!selfTest) {
@@ -1051,11 +1119,13 @@ app.whenReady().then(() => {
     }, 1500);
   }
   if (!selfTest && settings.botAuto && botToken()) setTimeout(() => getBot().start(botToken()), 2500);
-  if (selfTest) require(path.join(__dirname, '..', 'tools', { '--siteshots': 'siteshots.js', '--record': 'record.js' }[testArg] || 'selftest.js'))(win, selfTest, { lib, dl, app, getBot, covers, applyCover, findMissingCovers, shortcuts: () => shortcutState });
+  if (selfTest) require(path.join(__dirname, '..', 'tools', { '--siteshots': 'siteshots.js', '--record': 'record.js' }[testArg] || 'selftest.js'))(win, selfTest, { lib, dl, app, getBot, covers, applyCover, findMissingCovers, shortcuts: () => shortcutState,
+    autostart: { auto: () => auto, tray: () => tray, menu: () => trayTemplate, revealed: () => revealed, resetRevealed: () => (revealed = false) } });
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('before-quit', () => {
+  quitting = true;
   if (dl) dl.cancel();
   try {
     if (lib) lib.close();
@@ -1071,4 +1141,5 @@ app.on('before-quit', () => {
 app.on('window-all-closed', () => app.quit());
 app.on('activate', () => {
   if (!win) createWindow();
+  else reveal();
 });

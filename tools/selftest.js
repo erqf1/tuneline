@@ -9,7 +9,7 @@ const { ffmpegPath, run } = require('../src/tools');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = async function selftest(win, dir, { lib, app, getBot, covers, applyCover, shortcuts }) {
+module.exports = async function selftest(win, dir, { lib, app, getBot, covers, applyCover, shortcuts, autostart }) {
   const results = [];
   const check = (name, ok, extra = '') => {
     results.push({ name, ok: !!ok });
@@ -698,6 +698,25 @@ module.exports = async function selftest(win, dir, { lib, app, getBot, covers, a
       const pv = await js('window.api.preview({ source: "youtube", title: "Get Lucky", artist: "Daft Punk", duration: 248 })');
       check('Vorhören holt eine Stream-Adresse (Netz)', pv.ok ? /^https:\/\//.test(pv.url) : /ENOTFOUND|getaddrinfo|network|offline|Unable to download|HTTP Error|Sign in|bot/i.test(pv.error || ''), pv.ok ? 'ok' : `übersprungen: ${String(pv.error).slice(0, 120)}`);
     }
+    // ---- Mit dem System starten (1.7): nur im Testordner, echter Autostart bleibt unberührt
+    const AS = autostart;
+    check('Mit dem System starten: standardmäßig aus', !AS.auto().get() && !AS.tray());
+    await js('__tl.S.settings.autostart = true; window.api.setSettings(__tl.S.settings)');
+    await sleep(200);
+    const entry = AS.auto().entry();
+    check('An: Eintrag beim Anmelden startet unsichtbar (--hidden)', AS.auto().get() && /^Exec=.*--hidden$/m.test(entry) && /^Name=Tuneline$/m.test(entry), entry.split('\n').find((l) => l.startsWith('Exec=')) || '');
+    check('An: Symbol im Infobereich mit Öffnen, Abspielen und Beenden', !!AS.tray() && AS.menu().filter((m) => m.label).length === 3 && AS.menu().every((m) => m.type === 'separator' || typeof m.click === 'function'));
+    win.close();
+    await sleep(400);
+    check('An: Schließen versteckt nur, Tuneline läuft weiter', !win.isDestroyed() && (await js('!!window.__tl')));
+    AS.resetRevealed();
+    const asSong = lib.songs.find((x) => !x.missing && x.path !== (lib.songs[0] && lib.songs[0].path)) || lib.songs[0];
+    app.emit('second-instance', {}, [process.execPath, '.', asSong.path], process.cwd());
+    await until(async () => (await js('__tl.P.path')) === asSong.path, 5000);
+    check('Doppelklick auf eine Datei: Fenster kommt nach vorn und der Song spielt sofort', AS.revealed() && (await js('__tl.P.path')) === asSong.path);
+    await js('__tl.P.pause(); __tl.S.settings.autostart = false; window.api.setSettings(__tl.S.settings)');
+    await sleep(200);
+    check('Aus: Eintrag und Symbol wieder weg', !AS.auto().get() && !AS.tray());
     await js('__tl.open("home")');
     const ly = await js('window.api.lyrics({ path: "x", title: "Get Lucky", artist: "Daft Punk", album: "Random Access Memories", duration: 248 })');
     check('Songtext von LRCLIB (Netz)', !!(ly && (ly.synced || ly.offline)), ly && ly.offline ? 'offline' : '');

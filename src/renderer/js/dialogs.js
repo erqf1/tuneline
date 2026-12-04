@@ -73,6 +73,10 @@ export async function openSettings(tab = 'general') {
       e.currentTarget.parentElement.querySelectorAll('.swatch').forEach((s) => s.classList.remove('on'));
       e.currentTarget.classList.add('on');
     } })))),
+    check(t('setAutostart'), !!S.settings.autostart, (v) => {
+      S.settings.autostart = v;
+      saveSettings(true);
+    }, t('setAutostartHint')),
     check(t('setMotion'), S.settings.motion !== false, (v) => {
       S.settings.motion = v;
       saveSettings();
