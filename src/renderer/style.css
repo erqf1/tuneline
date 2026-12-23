@@ -878,3 +878,7 @@ body.on-discord .bar-dc { display: inline-flex; }
 :root[data-look] .shelf-row:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 45%, transparent); }
 /* mit eigener Titelleiste sitzt Zurück schon oben links */
 :root[data-chrome="overlay"] .view-head .back { display: none; }
+
+/* Einstellungen: Updates */
+.updates { display: flex; flex-direction: column; gap: 8px; }
+.updates > * { margin: 0; }
