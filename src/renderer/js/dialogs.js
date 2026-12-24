@@ -5,6 +5,7 @@ import { ACCENTS } from './theme.js';
 import { EQ_FREQS, EQ_PRESETS } from './player.js';
 import { S, api, t, LANGS, saveSettings, songOf, titleOf, coverUrl, fmtTime } from './state.js';
 import * as J from './jobs.js';
+import { updatesBox, updatesTitle } from '../../shared/updates-ui.js';
 
 let A = null;
 export function setActions(a) {
@@ -92,6 +93,7 @@ export async function openSettings(tab = 'general') {
         saveSettings();
       } }),
       h('p', { class: 'hint', text: t('discordHint') })),
+    h('div', { class: 'opt' }, h('div', { class: 'lbl', text: updatesTitle(S.settings.language) }), updatesBox(api.updates, S.settings.language)),
     h('div', { class: 'about' },
       h('div', { class: 'about-head', html: `${A.logo(36)}<div><b>Tuneline</b><br>${t('version', { v: S.info.version })}</div>` }),
       h('div', { text: t('licenseNote') }),
